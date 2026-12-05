@@ -235,7 +235,7 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
   const [votesLoading, setVotesLoading] = useState(false)
   const [customVote, setCustomVote] = useState('')
   const [editingPost, setEditingPost] = useState(false)
-  const [editText, setEditText] = useState(post.text)
+  const editTextRef = useRef<HTMLTextAreaElement>(null)
   const [replyingTo, setReplyingTo] = useState<number | null>(null)
   const [activePhoto, setActivePhoto] = useState(0)
   const [showLegacyPhotos, setShowLegacyPhotos] = useState(false)
@@ -263,11 +263,11 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
           </div>
           {editingPost ? (
             <div>
-              <textarea value={editText} onChange={e => setEditText(e.target.value)} rows={3} maxLength={2000}
+              <textarea ref={editTextRef} defaultValue={post.text} rows={3} maxLength={2000}
                 style={{ width: '100%', border: `1px solid ${S.border2}`, borderRadius: 10, padding: '9px 11px', fontSize: 16, background: S.card2, color: S.text, lineHeight: 1.5, resize: 'vertical', fontFamily: 'inherit', outline: 'none' }} />
               <div style={{ display: 'flex', gap: 7, marginTop: 7 }}>
-                <button onClick={async () => { if (await onEdit(post.id, editText)) setEditingPost(false) }} style={{ padding: '5px 11px', borderRadius: 7, border: 'none', background: S.blue, color: '#fff', fontSize: 11, cursor: 'pointer' }}>Save edit</button>
-                <button onClick={() => { setEditingPost(false); setEditText(post.text) }} style={{ padding: '5px 11px', borderRadius: 7, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 11, cursor: 'pointer' }}>Cancel</button>
+                <button onClick={async () => { const text = editTextRef.current?.value || ''; if (await onEdit(post.id, text)) setEditingPost(false) }} style={{ padding: '5px 11px', borderRadius: 7, border: 'none', background: S.blue, color: '#fff', fontSize: 11, cursor: 'pointer' }}>Save edit</button>
+                <button onClick={() => setEditingPost(false)} style={{ padding: '5px 11px', borderRadius: 7, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 11, cursor: 'pointer' }}>Cancel</button>
               </div>
             </div>
           ) : renderText(post.text)}
@@ -374,7 +374,7 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
         {isOwn
           ? <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
               <span style={{ fontSize: 11, color: S.text3 }}>your post</span>
-              {Number(post.edit_count || 0) === 0 && !editingPost && <button onClick={() => { setEditText(post.text); setEditingPost(true) }} style={{ padding: '4px 8px', borderRadius: 7, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 10, cursor: 'pointer' }}>✏️ Edit once</button>}
+              {Number(post.edit_count || 0) === 0 && !editingPost && <button onClick={() => setEditingPost(true)} style={{ padding: '4px 8px', borderRadius: 7, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 10, cursor: 'pointer' }}>✏️ Edit once</button>}
               {Number(post.edit_count || 0) > 0 && <span style={{ fontSize: 10, color: S.text3 }}>edited</span>}
             </div>
           : <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
@@ -484,6 +484,7 @@ export default function Home() {
   const [tab, setTab] = useState('feed')
   const [lbTab, setLbTab] = useState('people')
   const [filter, setFilter] = useState('recent')
+  const [visibleFeedPosts, setVisibleFeedPosts] = useState(40)
   const [composing, setComposing] = useState(false)
   const [posting, setPosting] = useState(false)
   const [postImages, setPostImages] = useState<File[]>([])
@@ -493,7 +494,6 @@ export default function Home() {
   const [showCalloutPicker, setShowCalloutPicker] = useState(false)
   const [calloutMode, setCalloutMode] = useState(false)
   const [calloutSentiment, setCalloutSentiment] = useState<'good' | 'bad'>('good')
-  const [profileCustomVote, setProfileCustomVote] = useState('')
   const [taxBucket, setTaxBucket] = useState(0)
   const [toast, setToast] = useState<{ msg: string; type: string } | null>(null)
   const [modalProfile, setModalProfile] = useState<Profile | null>(null)
@@ -518,6 +518,7 @@ export default function Home() {
   const fileRef = useRef<HTMLInputElement>(null)
   const postImageRef = useRef<HTMLInputElement>(null)
   const bannerRef = useRef<HTMLInputElement>(null)
+  const profileCustomVoteRef = useRef<HTMLInputElement>(null)
   const draftRef = useRef<string>('')
   const bioRef = useRef<string>('')
   const titleRef = useRef<string>('')
@@ -1020,7 +1021,7 @@ export default function Home() {
       )}
 
       {modalProfile && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.75)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, backdropFilter: 'blur(4px)' }}
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.88)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
           onClick={() => { setModalProfile(null); setEditingBio(false); setShowModalLedger(false); setModalLedger([]) }}>
           <div onClick={e => e.stopPropagation()} style={{ background: S.card, border: `1px solid ${S.border}`, borderRadius: 20, width: '100%', maxWidth: 440, maxHeight: '88vh', overflowY: 'auto' }}>
             <div style={{ height: 90, background: clownCount(modalProfile.aura) > 0 ? `repeating-linear-gradient(45deg,${S.redDim} 0,${S.redDim} 12px,${S.card} 12px,${S.card} 24px)` : `linear-gradient(135deg, ${S.blueDim}, ${S.card})`, backgroundImage: modalProfile.banner_url ? `url(${modalProfile.banner_url})` : undefined, backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '20px 20px 0 0', position: 'relative' }}>
@@ -1105,11 +1106,14 @@ export default function Home() {
                         <button key={v} onClick={() => handleProfileVote(modalProfile.id, v)} style={{ padding: '5px 9px', borderRadius: 7, fontSize: 11, fontWeight: 700, fontFamily: 'monospace', cursor: 'pointer', border: `1px solid ${active ? 'transparent' : S.border2}`, background: active ? (neg ? S.red : S.blue) : S.card2, color: active ? '#fff' : (neg ? S.red : S.blue) }}>{v > 0 ? `+${v}` : v}</button>
                       )
                     })}
-                    <input value={profileCustomVote} inputMode="numeric" placeholder="Custom" aria-label="Custom profile Aura vote"
-                      onChange={e => { if (/^-?\d*$/.test(e.target.value)) setProfileCustomVote(e.target.value) }}
+                    <input ref={profileCustomVoteRef} defaultValue="" inputMode="numeric" placeholder="Custom" aria-label="Custom profile Aura vote"
                       style={{ width: 58, padding: '5px 6px', borderRadius: 7, border: `1px solid ${S.border2}`, background: S.card2, color: S.text, fontSize: 10, fontFamily: 'monospace', textAlign: 'center', letterSpacing: 0 }} />
-                    <button disabled={!profileCustomVote || Number(profileCustomVote) === 0 || Math.abs(Number(profileCustomVote)) > 100}
-                      onClick={() => { const v = Number(profileCustomVote); if (Number.isInteger(v) && v !== 0 && Math.abs(v) <= 100) handleProfileVote(modalProfile.id, v) }}
+                    <button
+                      onClick={() => {
+                        const v = Number(profileCustomVoteRef.current?.value || '')
+                        if (Number.isInteger(v) && v !== 0 && Math.abs(v) <= 100) handleProfileVote(modalProfile.id, v)
+                        else notify('Vote must be a whole number from -100 to 100, not 0', 'neg')
+                      }}
                       style={{ padding: '5px 9px', borderRadius: 7, fontSize: 10, fontWeight: 700, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, cursor: 'pointer' }}>Vote</button>
                   </div>
                 </div>
@@ -1137,7 +1141,7 @@ export default function Home() {
         </div>
       )}
 
-      <div style={{ position: 'sticky', top: 0, zIndex: 50, background: 'rgba(13,13,13,.95)', borderBottom: `1px solid ${S.border}`, padding: '0 16px', height: 56, display: 'flex', alignItems: 'center', justifyContent: 'space-between', backdropFilter: 'blur(10px)' }}>
+      <div style={{ position: 'sticky', top: 0, zIndex: 50, background: S.bg, borderBottom: `1px solid ${S.border}`, padding: '0 16px', height: 56, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
           <span style={{ fontSize: 22 }}>🔥</span>
           <span style={{ fontWeight: 700, fontSize: 20, letterSpacing: -.5, color: S.text }}>aura</span>
@@ -1268,19 +1272,25 @@ export default function Home() {
           )}
           <div style={{ display: 'flex', gap: 7, marginBottom: 14 }}>
             {['recent', 'trending'].map(f => (
-              <button key={f} onClick={() => setFilter(f)} style={{ padding: '6px 16px', borderRadius: 20, fontSize: 12, fontWeight: 500, border: `1px solid ${filter === f ? S.blue : S.border2}`, background: filter === f ? S.blueDim : 'transparent', color: filter === f ? S.blue : S.text2, cursor: 'pointer' }}>
+              <button key={f} onClick={() => { setFilter(f); setVisibleFeedPosts(40) }} style={{ padding: '6px 16px', borderRadius: 20, fontSize: 12, fontWeight: 500, border: `1px solid ${filter === f ? S.blue : S.border2}`, background: filter === f ? S.blueDim : 'transparent', color: filter === f ? S.blue : S.text2, cursor: 'pointer' }}>
                 {f === 'trending' ? '🔥 Trending' : 'Recent'}
               </button>
             ))}
           </div>
           {sorted.length === 0 && <p style={{ color: S.text3, fontSize: 14, textAlign: 'center', padding: '40px 0' }}>No posts yet. Be the first 👆</p>}
-          {sorted.map(p => (
+          {sorted.slice(0, visibleFeedPosts).map(p => (
             <PostCard key={p.id} post={p} profile={profile} profiles={profiles} myVote={myVotes[p.id]}
               comments={comments[p.id] || []} commentCount={commentCounts[p.id] || 0}
               isCommentsOpen={openComments[p.id] || false} tags={postTags[p.id] || []} calloutTargetIds={postCalloutTargets[p.id] || []} commentVotes={commentVotes} postVotes={allPostVotes.filter(v => v.post_id === p.id)}
               onVote={handleVote} onCommentVote={handleCommentVote} onOpenProfile={setModalProfile}
               onToggleComments={handleToggleComments} onComment={handleComment} onEdit={handleEditPost} onLoadVotes={loadVotesForPost} />
           ))}
+          {visibleFeedPosts < sorted.length && (
+            <button onClick={() => setVisibleFeedPosts(n => n + 40)}
+              style={{ width: '100%', padding: '11px 14px', margin: '4px 0 12px', borderRadius: 12, border: `1px solid ${S.border2}`, background: S.card, color: S.text2, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+              Load older posts
+            </button>
+          )}
         </>}
 
         {tab === 'leaderboard' && <>
