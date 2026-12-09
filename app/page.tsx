@@ -18,7 +18,7 @@ const auraToday = () => {
 const fmtAura = (n: number) => (n >= 0 ? "+" : "") + n.toLocaleString()
 const clownCount = (a: number) => a < -499 ? 3 : a < -99 ? 2 : a < 0 ? 1 : 0
 const clownTitle = (a: number) => a <= -500 ? 'Mega Clown' : a <= -100 ? 'Big Clown' : a < 0 ? 'Clown' : null
-const auraRankTitle = (a: number) => a >= 2000 ? 'Godfather Aura' : a >= 1000 ? 'King Aura' : a >= 500 ? 'Lord Aura' : null
+const auraRankTitle = (a: number) => a >= 2000 ? 'godfather Aura' : a >= 1000 ? 'King Aura' : a >= 500 ? 'Lord Aura' : null
 const auraRankIcon = (a: number) => a >= 2000 ? '🎩' : a >= 1000 ? '👑' : a >= 500 ? '🏰' : ''
 const jesterId = (profiles: any[]) => [...profiles].sort((a, b) => a.aura - b.aura || new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || String(a.id).localeCompare(String(b.id)))[0]?.id || null
 const isJester = (p: any, profiles: any[]) => !!p && p.id === jesterId(profiles)
@@ -981,7 +981,7 @@ export default function Home() {
 
   const getBadges = (p: any) => {
     const b = ['🌐 Joined']
-    if (p.aura >= 2000) b.push('🎩 Godfather Aura')
+    if (p.aura >= 2000) b.push('🎩 godfather Aura')
     else if (p.aura >= 1000) b.push('👑 King Aura')
     else if (p.aura >= 500) b.push('🏰 Lord Aura')
     if (isJester(p, profiles)) b.push('🃏 Jester')
@@ -1463,7 +1463,7 @@ export default function Home() {
             { title: '💬 Comments', body: 'Tap the comment button on any post to see and leave comments.' },
             { title: '📒 Ledger', body: 'Go to your Profile and tap Ledger to see every aura transaction — what you gained, lost, and when.' },
             { title: '⭐ All-time aura', body: 'Your highest aura ever. Shows on your profile and leaderboard. Even if you lose aura, your all-time record stays.' },
-            { title: '👑 Aura titles', body: 'Reach 500 current aura to become Lord Aura, 1,000 to become King Aura, and 2,000 to become Godfather Aura. The member with the lowest current aura is the Jester 🃏. Jester status can stack with clown mode.' },
+            { title: '👑 Aura titles', body: 'Reach 500 current aura to become Lord Aura, 1,000 to become King Aura, and 2,000 to become godfather Aura. The member with the lowest current aura is the Jester 🃏. Jester status can stack with clown mode.' },
           ].map(item => (
             <Card key={item.title} style={{ padding: 18, marginBottom: 10 }}>
               <div style={{ fontWeight: 600, fontSize: 15, color: S.text, marginBottom: 8 }}>{item.title}</div>
