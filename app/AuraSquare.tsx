@@ -30,6 +30,7 @@ type ChristmasGift = {
 }
 type ChristmasGiftState = {
   season_year: number
+  season_visible: boolean
   can_gift: boolean
   can_open: boolean
   received: ChristmasGift[]
@@ -376,8 +377,7 @@ export default function AuraSquare({
   const sentGiftRecipientIds = new Set((giftState?.sent || []).map(g => g.recipient_id).filter(Boolean) as string[])
   const giftableProfiles = profiles.filter(p => p.id !== profile.id && !sentGiftRecipientIds.has(p.id))
   const maxChristmasGift = Math.max(0, Math.floor(Number(profile.aura) || 0))
-  const localNow = new Date()
-  const christmasGiftSeasonVisible = localNow.getMonth() === 11 && localNow.getDate() <= 26
+  const christmasGiftSeasonVisible = giftState?.season_visible ?? false
 
   const loadChristmasGifts = async () => {
     const { data, error } = await supabase.rpc('list_christmas_aura_gifts')
