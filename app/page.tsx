@@ -821,8 +821,10 @@ export default function Home() {
       setPostVisibility('public')
       setComposing(false)
       notify(postVisibility === 'friends' ? 'Posted to friends 🔒' : 'Posted 🔥')
-      const { error: pushError } = await supabase.functions.invoke('send-new-post-push', { body: { post_id: data.id } })
-      if (pushError) console.warn('Push fanout failed:', pushError.message)
+      if (postVisibility === 'public') {
+        const { error: pushError } = await supabase.functions.invoke('send-new-post-push', { body: { post_id: data.id } })
+        if (pushError) console.warn('Push fanout failed:', pushError.message)
+      }
     }
     setPosting(false)
   }
