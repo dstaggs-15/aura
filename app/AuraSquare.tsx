@@ -20,25 +20,62 @@ type Letter = {
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
 const fmtAura = (n: number) => `${n >= 0 ? '+' : ''}${Number(n || 0).toLocaleString()}`
-const basePosition = (id: string): Point => {
+const hashValue = (id: string) => {
   let h = 2166136261
   for (let i = 0; i < id.length; i++) {
     h ^= id.charCodeAt(i)
     h = Math.imul(h, 16777619)
   }
+  return h >>> 0
+}
+const basePosition = (id: string): Point => {
+  const h = hashValue(id)
   return { x: 8 + Math.abs(h % 84), y: 24 + Math.abs((h >>> 8) % 58) }
 }
+const spreadPosition = (id: string, index: number, total: number): Point => {
+  const columns = Math.max(3, Math.ceil(Math.sqrt(Math.max(total, 1) * 1.45)))
+  const rows = Math.max(1, Math.ceil(Math.max(total, 1) / columns))
+  const column = index % columns
+  const row = Math.floor(index / columns)
+  const h = hashValue(id)
+  const xStep = columns <= 1 ? 0 : 78 / (columns - 1)
+  const yStep = rows <= 1 ? 0 : 48 / (rows - 1)
+  const rowNudge = row % 2 === 1 ? Math.min(4, xStep / 4) : 0
+  return {
+    x: clamp(11 + column * xStep + rowNudge + ((h % 7) - 3) * .45, 8, 92),
+    y: clamp((rows === 1 ? 51 : 27 + row * yStep) + (((h >>> 5) % 7) - 3) * .35, 22, 80),
+  }
+}
+const pointDistance = (a: Point, b: Point) => Math.hypot(a.x - b.x, (a.y - b.y) * 1.3)
+const hasRoom = (candidate: Point, positions: Record<string, Point>, id: string, minDistance = 10.5) =>
+  Object.entries(positions).every(([otherId, point]) => otherId === id || pointDistance(candidate, point) >= minDistance)
 const tier = (aura: number) => aura >= 2000
-  ? { icon: '🎩', label: 'godfather Aura', scale: 1.15, glow: '#d4af37' }
+  ? { icon: '🎩', label: 'godfather Aura', scale: 1.15, glow: '#d4af37', clown: false }
   : aura >= 1000
-    ? { icon: '👑', label: 'King Aura', scale: 1.1, glow: '#eab308' }
+    ? { icon: '👑', label: 'King Aura', scale: 1.1, glow: '#eab308', clown: false }
     : aura >= 500
-      ? { icon: '🏰', label: 'Lord Aura', scale: 1.06, glow: '#8b5cf6' }
+      ? { icon: '🏰', label: 'Lord Aura', scale: 1.06, glow: '#8b5cf6', clown: false }
       : aura < 0
-        ? { icon: '🤡', label: 'Clown', scale: .96, glow: '#ef4444' }
-        : { icon: '', label: 'Citizen', scale: 1, glow: '#666' }
+        ? { icon: '', label: 'Clown', scale: .96, glow: '#ef4444', clown: true }
+        : { icon: '', label: 'Citizen', scale: 1, glow: '#666', clown: false }
 
-function AuraBody({ drawing = [], size = 64 }: { drawing?: Stroke[]; size?: number }) {
+function ClownFace() {
+  return (
+    <g pointerEvents="none">
+      <circle cx="50" cy="20" r="16.5" fill="#fff4e6" stroke="#ef4444" strokeWidth="2.2" />
+      <circle cx="33.5" cy="16" r="5.5" fill="#ef4444" />
+      <circle cx="66.5" cy="16" r="5.5" fill="#ef4444" />
+      <circle cx="43.5" cy="17" r="2.4" fill="#2563eb" />
+      <circle cx="56.5" cy="17" r="2.4" fill="#2563eb" />
+      <circle cx="50" cy="22.5" r="5" fill="#ef4444" />
+      <path d="M40 28 Q50 36 60 28" fill="none" stroke="#dc2626" strokeWidth="3.2" strokeLinecap="round" />
+      <path d="M37 9 Q43 4 47 8" fill="none" stroke="#22c55e" strokeWidth="3" strokeLinecap="round" />
+      <path d="M53 8 Q59 4 64 9" fill="none" stroke="#22c55e" strokeWidth="3" strokeLinecap="round" />
+    </g>
+  )
+}
+
+function AuraBody({ drawing = [], size = 64, clown = false }: { drawing?: Stroke[]; size?: number; clown?: boolean }) {
   return (
     <svg viewBox="0 0 100 140" width={size} height={size * 1.4} aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
       <circle cx="50" cy="20" r="16" fill="#080808" />
@@ -52,13 +89,14 @@ function AuraBody({ drawing = [], size = 64 }: { drawing?: Stroke[]; size?: numb
           fill="none" stroke={s.color || '#fff'} strokeWidth={s.width || 4}
           strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
       ))}
+      {clown && <ClownFace />}
     </svg>
   )
 }
 
 export default function AuraSquare({
   profile, profiles, friendships, initialRecipientId, onRecipientHandled,
-  onUnreadChange, onOpenProfile, notify,
+  onUnreadChange, onOpenProfile, profileVotes = {}, onVote, notify,
 }: {
   profile: Profile
   profiles: Profile[]
@@ -67,6 +105,8 @@ export default function AuraSquare({
   onRecipientHandled?: () => void
   onUnreadChange?: (count: number) => void
   onOpenProfile?: (p: Profile) => void
+  profileVotes?: Record<string, number>
+  onVote?: (targetId: string, value: number) => Promise<void>
   notify: (message: string, type?: string) => void
 }) {
   const [citizens, setCitizens] = useState<Citizen[]>([])
@@ -85,12 +125,14 @@ export default function AuraSquare({
   const [brushWidth, setBrushWidth] = useState(5)
   const [speechTick, setSpeechTick] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [votingId, setVotingId] = useState<string | null>(null)
 
   const squareRef = useRef<HTMLDivElement>(null)
   const drawRef = useRef<SVGSVGElement>(null)
   const drawingRef = useRef(false)
   const letterRef = useRef<HTMLTextAreaElement>(null)
   const roomRef = useRef<any>(null)
+  const wanderCursorRef = useRef(0)
 
   const friendIds = useMemo(() => {
     const ids = new Set<string>()
@@ -131,7 +173,9 @@ export default function AuraSquare({
   useEffect(() => {
     setPositions(old => {
       const next = { ...old }
-      profiles.forEach(p => { if (!next[p.id]) next[p.id] = basePosition(p.id) })
+      profiles.forEach((p, index) => {
+        if (!next[p.id]) next[p.id] = spreadPosition(p.id, index, profiles.length)
+      })
       return next
     })
   }, [profiles])
@@ -162,15 +206,38 @@ export default function AuraSquare({
   useEffect(() => {
     const wander = window.setInterval(() => {
       setPositions(old => {
+        if (!profiles.length) return old
         const next = { ...old }
-        profiles.forEach(p => {
-          const q = next[p.id] || basePosition(p.id)
-          next[p.id] = { x: clamp(q.x + Math.random() * 7 - 3.5, 6, 94), y: clamp(q.y + Math.random() * 6 - 3, 20, 82) }
-        })
+        const moveCount = Math.max(1, Math.ceil(profiles.length / 6))
+        for (let stepIndex = 0; stepIndex < moveCount; stepIndex++) {
+          const profileIndex = (wanderCursorRef.current + stepIndex) % profiles.length
+          const p = profiles[profileIndex]
+          const current = next[p.id] || spreadPosition(p.id, profileIndex, profiles.length)
+          const home = spreadPosition(p.id, profileIndex, profiles.length)
+          let candidate = current
+
+          for (let attempt = 0; attempt < 8; attempt++) {
+            const angle = Math.random() * Math.PI * 2
+            const stride = 4.5 + Math.random() * 5.5
+            const homePullX = (home.x - current.x) * .22
+            const homePullY = (home.y - current.y) * .22
+            const proposed = {
+              x: clamp(current.x + Math.cos(angle) * stride + homePullX, 7, 93),
+              y: clamp(current.y + Math.sin(angle) * stride * .72 + homePullY, 21, 81),
+            }
+            if (hasRoom(proposed, next, p.id)) {
+              candidate = proposed
+              break
+            }
+          }
+
+          next[p.id] = candidate
+        }
+        wanderCursorRef.current = (wanderCursorRef.current + moveCount) % profiles.length
         return next
       })
-    }, 6200)
-    const talk = window.setInterval(() => setSpeechTick(v => v + 1), 5100)
+    }, 1850)
+    const talk = window.setInterval(() => setSpeechTick(v => v + 1), 9000)
     return () => { window.clearInterval(wander); window.clearInterval(talk) }
   }, [profiles])
 
@@ -185,7 +252,13 @@ export default function AuraSquare({
   const moveMe = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!squareRef.current || e.target !== e.currentTarget) return
     const r = squareRef.current.getBoundingClientRect()
-    const p = { x: clamp((e.clientX - r.left) / r.width * 100, 6, 94), y: clamp((e.clientY - r.top) / r.height * 100, 20, 82) }
+    const requested = { x: clamp((e.clientX - r.left) / r.width * 100, 6, 94), y: clamp((e.clientY - r.top) / r.height * 100, 20, 82) }
+    let p = requested
+    for (let attempt = 0; attempt < 10 && !hasRoom(p, positions, profile.id, 9.5); attempt++) {
+      const angle = attempt * (Math.PI / 5)
+      const radius = 3 + attempt * .8
+      p = { x: clamp(requested.x + Math.cos(angle) * radius, 6, 94), y: clamp(requested.y + Math.sin(angle) * radius * .75, 20, 82) }
+    }
     setPositions(old => ({ ...old, [profile.id]: p }))
     roomRef.current?.send({ type: 'broadcast', event: 'move', payload: { user_id: profile.id, ...p } })
   }
@@ -266,6 +339,16 @@ export default function AuraSquare({
     await load()
   }
 
+  const voteOneAura = async (targetId: string) => {
+    if (!onVote || targetId === profile.id || votingId) return
+    setVotingId(targetId)
+    try {
+      await onVote(targetId, 1)
+    } finally {
+      setVotingId(null)
+    }
+  }
+
   const viewLetter = async (l: Letter) => {
     setOpenLetter(l)
     if (l.recipient_id === profile.id && !l.opened_at) {
@@ -278,8 +361,13 @@ export default function AuraSquare({
   return (
     <div>
       <style>{`
-        @keyframes auraHop227 { 0%,100%{transform:translateY(0) rotate(-1deg)} 50%{transform:translateY(-7px) rotate(1deg)} }
-        @keyframes auraTalk227 { 0%,100%{transform:translate(-50%,0)} 50%{transform:translate(-50%,-3px)} }
+        @keyframes auraHop227 {
+          0%,100%{transform:translateY(0) rotate(-1.4deg)}
+          25%{transform:translateY(-3px) rotate(.8deg)}
+          50%{transform:translateY(-7px) rotate(1.3deg)}
+          75%{transform:translateY(-2px) rotate(-.4deg)}
+        }
+        @keyframes auraTalk227 { 0%,100%{transform:translate(-50%,0)} 50%{transform:translate(-50%,-2px)} }
         @media(max-width:620px){.aura-custom-grid-227{grid-template-columns:1fr!important}}
       `}</style>
 
@@ -303,18 +391,18 @@ export default function AuraSquare({
         }}>
           <div style={{ position: 'absolute', left: 12, top: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.72)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{online.size} here now · {profiles.length} citizens</div>
           {profiles.map((p, i) => {
-            const pos = positions[p.id] || basePosition(p.id)
+            const pos = positions[p.id] || spreadPosition(p.id, i, profiles.length)
             const citizen = citizenMap.get(p.id), t = tier(Number(p.aura))
             const sayings = citizen?.phrases || [], saying = sayings.length ? sayings[(speechTick + i) % sayings.length] : ''
             return (
               <button key={p.id} onPointerDown={e => e.stopPropagation()} onClick={() => setSelectedId(p.id)} style={{
                 position: 'absolute', left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%,-50%)',
-                transition: 'left 1.5s ease-in-out,top 1.5s ease-in-out', background: 'transparent', border: 0, padding: 0, cursor: 'pointer', zIndex: Math.round(pos.y),
+                transition: 'left 2.15s cubic-bezier(.22,.75,.3,1),top 2.15s cubic-bezier(.22,.75,.3,1)', background: 'transparent', border: 0, padding: 0, cursor: 'pointer', zIndex: Math.round(pos.y),
               }}>
                 {saying && <div style={{ position: 'absolute', left: '50%', bottom: '100%', width: 145, marginBottom: 4, transform: 'translateX(-50%)', padding: '6px 8px', borderRadius: '10px 10px 10px 3px', background: 'rgba(255,255,255,.94)', border: '1px solid rgba(0,0,0,.14)', color: '#222', fontSize: 9, overflowWrap: 'anywhere', animation: 'auraTalk227 2.4s ease-in-out infinite' }}>{saying}</div>}
                 <div style={{ position: 'relative', transform: `scale(${t.scale})`, transformOrigin: 'bottom center', animation: `auraHop227 ${1.35 + (i % 6) * .1}s ease-in-out infinite` }}>
                   <div style={{ position: 'absolute', inset: '26% 10% 2%', borderRadius: '50%', boxShadow: `0 0 14px 3px ${t.glow}66` }} />
-                  <AuraBody drawing={citizen?.drawing || []} size={58} />
+                  <AuraBody drawing={citizen?.drawing || []} size={58} clown={t.clown} />
                   {online.has(p.id) && <span style={{ position: 'absolute', top: 2, right: 2, width: 9, height: 9, borderRadius: '50%', background: '#22c55e', border: '2px solid #fff' }} />}
                   {t.icon && <span style={{ position: 'absolute', top: -13, left: '50%', transform: 'translateX(-50%)', fontSize: 17 }}>{t.icon}</span>}
                 </div>
@@ -328,16 +416,22 @@ export default function AuraSquare({
           {delivery && <div style={{
             position: 'absolute', left: `${delivery.moving ? delivery.to.x : delivery.from.x}%`, top: `${delivery.moving ? delivery.to.y : delivery.from.y}%`,
             transform: 'translate(-50%,-50%)', transition: 'left 1.5s cubic-bezier(.2,.8,.2,1),top 1.5s cubic-bezier(.2,.8,.2,1)', zIndex: 190, pointerEvents: 'none',
-          }}><div style={{ position: 'relative', animation: 'auraHop227 .55s ease-in-out infinite' }}><AuraBody drawing={citizenMap.get(profile.id)?.drawing || []} size={43} /><span style={{ position: 'absolute', right: -10, top: 34, fontSize: 21 }}>✉️</span></div></div>}
+          }}><div style={{ position: 'relative', animation: 'auraHop227 .55s ease-in-out infinite' }}><AuraBody drawing={citizenMap.get(profile.id)?.drawing || []} size={43} clown={Number(profile.aura) < 0} /><span style={{ position: 'absolute', right: -10, top: 34, fontSize: 21 }}>✉️</span></div></div>}
           {selected && <div onPointerDown={e => e.stopPropagation()} style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 220, padding: 12, borderRadius: 15, background: 'rgba(17,17,17,.96)', border: '1px solid #444', color: '#eee', boxShadow: '0 12px 30px rgba(0,0,0,.35)' }}>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <div style={{ width: 44, height: 60, borderRadius: 9, background: '#d9d2bc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><AuraBody drawing={citizenMap.get(selected.id)?.drawing || []} size={32} /></div>
+              <div style={{ width: 44, height: 60, borderRadius: 9, background: '#d9d2bc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><AuraBody drawing={citizenMap.get(selected.id)?.drawing || []} size={32} clown={Number(selected.aura) < 0} /></div>
               <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 800, fontSize: 14 }}>{selected.username} {tier(Number(selected.aura)).icon}</div><div style={{ fontSize: 10, color: '#999' }}>{fmtAura(Number(selected.aura))} aura · {tier(Number(selected.aura)).label}</div></div>
               <button onClick={() => setSelectedId(null)} style={{ border: 0, background: 'transparent', color: '#aaa', fontSize: 20, cursor: 'pointer' }}>×</button>
             </div>
-            {selected.id !== profile.id && <div style={{ display: 'flex', gap: 7, marginTop: 9 }}>
-              {friendIds.has(selected.id) && <button onClick={() => beginLetter(selected.id)} style={{ flex: 1, padding: '7px 9px', borderRadius: 8, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Deliver letter</button>}
-              <button onClick={() => onOpenProfile?.(selected)} style={{ flex: 1, padding: '7px 9px', borderRadius: 8, border: '1px solid #444', background: 'transparent', color: '#bbb', fontWeight: 700, cursor: 'pointer' }}>View profile</button>
+            {selected.id !== profile.id && <div style={{ display: 'flex', gap: 7, marginTop: 9, flexWrap: 'wrap' }}>
+              <button
+                onClick={() => voteOneAura(selected.id)}
+                disabled={!onVote || votingId === selected.id}
+                style={{ flex: 1, minWidth: 96, padding: '7px 9px', borderRadius: 8, border: profileVotes[selected.id] === 1 ? '1px solid #3b82f6' : '1px solid #36506f', background: profileVotes[selected.id] === 1 ? '#19345c' : '#142235', color: '#8ab8ff', fontWeight: 800, cursor: !onVote || votingId === selected.id ? 'default' : 'pointer' }}>
+                {votingId === selected.id ? 'Voting...' : profileVotes[selected.id] === 1 ? '✓ +1 Aura' : '+1 Aura'}
+              </button>
+              {friendIds.has(selected.id) && <button onClick={() => beginLetter(selected.id)} style={{ flex: 1, minWidth: 105, padding: '7px 9px', borderRadius: 8, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Deliver letter</button>}
+              <button onClick={() => onOpenProfile?.(selected)} style={{ flex: 1, minWidth: 96, padding: '7px 9px', borderRadius: 8, border: '1px solid #444', background: 'transparent', color: '#bbb', fontWeight: 700, cursor: 'pointer' }}>View profile</button>
             </div>}
             {selected.id !== profile.id && !friendIds.has(selected.id) && <div style={{ marginTop: 7, fontSize: 9, color: '#777' }}>Become friends to exchange letters.</div>}
           </div>}
@@ -357,6 +451,7 @@ export default function AuraSquare({
                 <line x1="35" y1="48" x2="20" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" /><line x1="65" y1="48" x2="80" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" />
                 <line x1="43" y1="88" x2="38" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" /><line x1="57" y1="88" x2="62" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" />
                 {drawing.map((s, i) => <polyline key={i} points={s.points.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round" />)}
+                {Number(profile.aura) < 0 && <ClownFace />}
               </svg>
             </div>
             <div style={{ display: 'flex', gap: 7, alignItems: 'center', marginTop: 9, flexWrap: 'wrap' }}>
