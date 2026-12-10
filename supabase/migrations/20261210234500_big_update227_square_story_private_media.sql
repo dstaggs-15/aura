@@ -70,6 +70,8 @@ using (
   and (storage.foldername(name))[1] = (select auth.uid())::text
 );
 
+drop function if exists public.create_square_story(text,text);
+
 create or replace function public.create_square_story(
   p_image_path text,
   p_caption text default null
