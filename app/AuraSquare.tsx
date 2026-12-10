@@ -17,6 +17,25 @@ type SquareStory = {
   created_at: string
   expires_at: string
 }
+type ChristmasGift = {
+  id: number
+  sender_id?: string
+  sender_username?: string
+  recipient_id?: string
+  recipient_username?: string
+  amount: number | null
+  created_at: string
+  opened_at: string | null
+  can_open?: boolean
+}
+type ChristmasGiftState = {
+  season_year: number
+  season_visible: boolean
+  can_gift: boolean
+  can_open: boolean
+  received: ChristmasGift[]
+  sent: ChristmasGift[]
+}
 type Letter = {
   id: number
   sender_id: string
@@ -132,7 +151,7 @@ function ClownFace() {
   )
 }
 
-function TownBackdrop() {
+function TownBackdrop({ giftCount = 0 }: { giftCount?: number }) {
   const now = new Date()
   const showChristmasDecor = now.getMonth() === 11 && now.getDate() <= 26
   const christmasLights = [
@@ -225,6 +244,25 @@ function TownBackdrop() {
         <div style={{ position: 'absolute', right: 8, bottom: 3, width: 29, height: 22, background: '#3b82f6', borderRadius: 3, border: '2px solid #2457a5' }}>
           <span style={{ position: 'absolute', left: 0, right: 0, top: '42%', height: 4, background: '#f4d35e' }} />
         </div>
+        {Array.from({ length: Math.min(giftCount, 6) }).map((_, i) => {
+          const colors = ['#8b5cf6','#ef4444','#22c55e','#3b82f6','#f59e0b','#ec4899']
+          return <div key={`gift-${i}`} style={{
+            position: 'absolute',
+            left: `${5 + (i % 3) * 31}%`,
+            bottom: 2 + Math.floor(i / 3) * 17,
+            width: 20 + (i % 2) * 4,
+            height: 15 + (i % 3) * 2,
+            background: colors[i % colors.length],
+            border: '1px solid rgba(64,34,24,.45)',
+            borderRadius: 3,
+            zIndex: 8,
+            boxShadow: '0 2px 3px rgba(0,0,0,.18)',
+          }}>
+            <span style={{ position: 'absolute', left: '44%', top: 0, bottom: 0, width: 3, background: '#f7df8b' }} />
+            <span style={{ position: 'absolute', left: 0, right: 0, top: '42%', height: 3, background: '#f7df8b' }} />
+          </div>
+        })}
+        {giftCount > 6 && <div style={{ position: 'absolute', right: -7, bottom: 1, minWidth: 24, height: 18, borderRadius: 9, background: '#fff8df', color: '#6b4c17', border: '1px solid #c9aa5e', fontSize: 8, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', zIndex: 10 }}>+{giftCount - 6}</div>}
       </div>}
     </div>
   )
@@ -292,6 +330,12 @@ export default function AuraSquare({
   const [storyBusy, setStoryBusy] = useState(false)
   const [storyVotingId, setStoryVotingId] = useState<number | null>(null)
   const [storyNow, setStoryNow] = useState(Date.now())
+  const [giftState, setGiftState] = useState<ChristmasGiftState | null>(null)
+  const [showGiftPanel, setShowGiftPanel] = useState(false)
+  const [giftRecipientId, setGiftRecipientId] = useState('')
+  const [giftAmount, setGiftAmount] = useState('')
+  const [giftBusy, setGiftBusy] = useState(false)
+  const [openedGift, setOpenedGift] = useState<{ amount: number; sender_username: string } | null>(null)
 
   const squareRef = useRef<HTMLDivElement>(null)
   const drawRef = useRef<SVGSVGElement>(null)
@@ -328,6 +372,21 @@ export default function AuraSquare({
   const unread = letters.filter(l => l.recipient_id === profile.id && !l.opened_at)
   const selected = profiles.find(p => p.id === selectedId) || null
   const openStoryOwner = openStory ? profiles.find(p => p.id === openStory.user_id) || null : null
+  const unopenedChristmasGifts = giftState?.received.filter(g => !g.opened_at) || []
+  const christmasGiftCount = unopenedChristmasGifts.length
+  const sentGiftRecipientIds = new Set((giftState?.sent || []).map(g => g.recipient_id).filter(Boolean) as string[])
+  const giftableProfiles = profiles.filter(p => p.id !== profile.id && !sentGiftRecipientIds.has(p.id))
+  const maxChristmasGift = Math.max(0, Math.floor(Number(profile.aura) || 0))
+  const christmasGiftSeasonVisible = giftState?.season_visible ?? false
+
+  const loadChristmasGifts = async () => {
+    const { data, error } = await supabase.rpc('list_christmas_aura_gifts')
+    if (error) {
+      console.warn('Christmas Aura gifts:', error.message)
+      return
+    }
+    if (data) setGiftState(data as ChristmasGiftState)
+  }
 
   const load = async () => {
     const [cs, ls, ss] = await Promise.all([
@@ -379,6 +438,12 @@ export default function AuraSquare({
   }, [profile.id])
 
   useEffect(() => { onUnreadChange?.(unread.length) }, [unread.length, onUnreadChange])
+
+  useEffect(() => {
+    loadChristmasGifts()
+    const timer = window.setInterval(loadChristmasGifts, 45000)
+    return () => window.clearInterval(timer)
+  }, [profile.id])
 
   useEffect(() => {
     const timer = window.setInterval(() => setStoryNow(Date.now()), 30000)
@@ -682,6 +747,44 @@ export default function AuraSquare({
     notify(`Square vote set to ${value > 0 ? '+' : ''}${value}`, 'pos')
   }
 
+  const giveChristmasGift = async () => {
+    const amount = Number(giftAmount)
+    if (!giftRecipientId) return notify('Choose who gets the gift', 'neg')
+    if (!Number.isInteger(amount) || amount <= 0) return notify('Christmas gifts must be a positive whole number of Aura', 'neg')
+    if (amount > maxChristmasGift) return notify('You do not have enough Aura for that gift', 'neg')
+    if (giftBusy) return
+
+    setGiftBusy(true)
+    const { data, error } = await supabase.rpc('give_christmas_aura', {
+      p_recipient_id: giftRecipientId,
+      p_amount: amount,
+    })
+    setGiftBusy(false)
+
+    if (error) return notify(error.message, 'neg')
+
+    setGiftRecipientId('')
+    setGiftAmount('')
+    await loadChristmasGifts()
+    const recipient = (data as any)?.recipient_username || profiles.find(p => p.id === giftRecipientId)?.username || 'them'
+    notify(`Wrapped ${amount} Aura for ${recipient}`, 'pos')
+  }
+
+  const openChristmasGift = async (gift: ChristmasGift) => {
+    if (giftBusy || gift.opened_at) return
+    setGiftBusy(true)
+    const { data, error } = await supabase.rpc('open_christmas_aura_gift', { p_gift_id: gift.id })
+    setGiftBusy(false)
+    if (error) return notify(error.message, 'neg')
+
+    const result = data as any
+    setOpenedGift({
+      amount: Number(result?.amount || 0),
+      sender_username: String(result?.sender_username || gift.sender_username || 'an Aura citizen'),
+    })
+    await loadChristmasGifts()
+  }
+
   const voteOneAura = async (targetId: string) => {
     if (!onVote || targetId === profile.id || votingId) return
     setVotingId(targetId)
@@ -722,6 +825,10 @@ export default function AuraSquare({
           <div style={{ fontSize: 20, fontWeight: 800 }}>Aura Square</div>
           <div style={{ fontSize: 11, color: '#777', marginTop: 2 }}>The town square for the citizens of Aura. Tap the plaza to move your Aura.</div>
         </div>
+        {christmasGiftSeasonVisible && <button onClick={() => { setShowGiftPanel(true); setMode('square') }} style={{ position: 'relative', padding: '8px 11px', borderRadius: 9, border: '1px solid #c2413a', background: '#2a1717', color: '#ffb4ac', fontWeight: 800, cursor: 'pointer' }}>
+          🎁 Christmas Gifts
+          {christmasGiftCount > 0 && <span style={{ position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, borderRadius: 99, background: '#ef4444', color: '#fff', border: '2px solid #0d0d0d', fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{christmasGiftCount}</span>}
+        </button>}
         <button onClick={() => { setShowStoryComposer(true); setMode('square') }} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #eab308', background: myStory ? '#3c3215' : '#1d1a10', color: '#f5cf55', fontWeight: 800, cursor: 'pointer' }}>{myStory ? 'Replace Square Post' : 'Post in Square'}</button>
         <button onClick={startCustomize} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #3b82f6', background: mode === 'customize' ? '#1e3a5f' : '#161616', color: '#8ab8ff', fontWeight: 700, cursor: 'pointer' }}>Customize</button>
         <button onClick={() => setMode(mode === 'letters' ? 'square' : 'letters')} style={{ position: 'relative', padding: '8px 11px', borderRadius: 9, border: '1px solid #444', background: mode === 'letters' ? '#242424' : '#161616', color: '#ddd', fontWeight: 700, cursor: 'pointer' }}>
@@ -736,7 +843,13 @@ export default function AuraSquare({
           background: '#9fba85',
           cursor: 'crosshair', userSelect: 'none',
         }}>
-          <TownBackdrop />
+          <TownBackdrop giftCount={christmasGiftCount} />
+          {christmasGiftSeasonVisible && <button
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => { e.stopPropagation(); setShowGiftPanel(true) }}
+            style={{ position: 'absolute', left: '5%', bottom: 6, zIndex: 180, maxWidth: 145, padding: '6px 9px', borderRadius: 10, border: '2px solid #f3d28b', background: 'rgba(49,77,48,.94)', color: '#fff4cf', boxShadow: '0 4px 10px rgba(0,0,0,.22)', fontSize: 9, fontWeight: 900, cursor: 'pointer' }}>
+            🎁 {christmasGiftCount > 0 ? `${christmasGiftCount} gift${christmasGiftCount === 1 ? '' : 's'} for you` : giftState?.can_gift ? 'Put a gift under the tree' : 'Christmas gifts'}
+          </button>}
           <div style={{ position: 'absolute', left: 12, top: 12, zIndex: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.78)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{online.size} here now · {profiles.length} citizens · {activeStories.length} square posts</div>
           {profiles.map((p, i) => {
             const pos = positions[p.id] || spreadPosition(p.id, i, profiles.length)
@@ -796,6 +909,72 @@ export default function AuraSquare({
           </div>}
         </div>
       )}
+
+      {showGiftPanel && <div onClick={() => !giftBusy && setShowGiftPanel(false)} style={{ position: 'fixed', inset: 0, zIndex: 535, background: 'rgba(0,0,0,.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+        <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 500, maxHeight: '92vh', overflowY: 'auto', borderRadius: 18, background: '#142017', border: '1px solid #496345', color: '#f4f0df', padding: 16, boxShadow: '0 24px 70px rgba(0,0,0,.65)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 12 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 19, fontWeight: 900 }}>🎄 Aura Gifts</div>
+              <div style={{ fontSize: 10, color: '#a7b6a1', marginTop: 3, lineHeight: 1.45 }}>Wrap positive Aura for another citizen. The Aura leaves your balance now, but the amount stays hidden from them until they open it on Christmas Day.</div>
+            </div>
+            <button onClick={() => setShowGiftPanel(false)} disabled={giftBusy} style={{ border: 0, background: 'transparent', color: '#9aa995', fontSize: 22, cursor: 'pointer' }}>×</button>
+          </div>
+
+          {openedGift && <div style={{ marginBottom: 13, padding: 16, borderRadius: 14, textAlign: 'center', background: '#f6ead0', color: '#3e3022', border: '2px solid #d2ab56' }}>
+            <div style={{ fontSize: 32 }}>🎁</div>
+            <div style={{ fontWeight: 900, fontSize: 18, marginTop: 4 }}>You opened {fmtAura(openedGift.amount)} Aura!</div>
+            <div style={{ fontSize: 11, marginTop: 4 }}>From {openedGift.sender_username}</div>
+            <button onClick={() => setOpenedGift(null)} style={{ marginTop: 10, padding: '6px 12px', borderRadius: 8, border: 0, background: '#315b49', color: '#fff', fontWeight: 800, cursor: 'pointer' }}>Put wrapping away</button>
+          </div>}
+
+          {giftState?.can_gift && <div style={{ padding: 13, borderRadius: 14, background: '#1b2b1f', border: '1px solid #38563c', marginBottom: 13 }}>
+            <div style={{ fontSize: 13, fontWeight: 900, marginBottom: 8 }}>Put a gift under the tree</div>
+            <select value={giftRecipientId} onChange={e => setGiftRecipientId(e.target.value)} style={{ width: '100%', padding: '9px 10px', borderRadius: 9, border: '1px solid #526d52', background: '#101a12', color: '#f0f0e8', fontSize: 14 }}>
+              <option value="">Choose a citizen...</option>
+              {giftableProfiles.map(p => <option key={p.id} value={p.id}>{p.username}</option>)}
+            </select>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+              <input type="number" min="1" max={Math.max(1, maxChristmasGift)} step="1" inputMode="numeric" value={giftAmount}
+                onChange={e => setGiftAmount(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="Aura amount"
+                style={{ flex: 1, minWidth: 0, padding: '9px 10px', borderRadius: 9, border: '1px solid #526d52', background: '#101a12', color: '#fff', fontSize: 16 }} />
+              <button onClick={giveChristmasGift} disabled={giftBusy || !giftRecipientId || !giftAmount || Number(giftAmount) <= 0 || Number(giftAmount) > maxChristmasGift}
+                style={{ padding: '9px 12px', borderRadius: 9, border: 0, background: giftRecipientId && Number(giftAmount) > 0 && Number(giftAmount) <= maxChristmasGift ? '#b91c1c' : '#493636', color: '#fff', fontWeight: 900, cursor: giftBusy ? 'default' : 'pointer' }}>{giftBusy ? 'Wrapping...' : 'Wrap Gift'}</button>
+            </div>
+            <div style={{ marginTop: 6, fontSize: 9, color: '#84907f' }}>Available to gift: {Math.max(0, maxChristmasGift).toLocaleString()} Aura · You can give one wrapped gift to each citizen this Christmas. Zero and negative gifts are blocked.</div>
+          </div>}
+
+          {!giftState?.can_gift && giftState?.can_open && <div style={{ padding: 10, borderRadius: 11, background: '#30280f', border: '1px solid #6d5c24', color: '#efd680', fontSize: 11, marginBottom: 12, textAlign: 'center' }}>It’s Christmas. New gifts are closed, but your wrapped gifts can be opened now.</div>}
+
+          <div style={{ marginBottom: 13 }}>
+            <div style={{ fontSize: 13, fontWeight: 900, marginBottom: 7 }}>Under the tree for you</div>
+            {!giftState?.received.length && <div style={{ padding: 14, borderRadius: 10, background: '#172119', color: '#778374', fontSize: 10, textAlign: 'center' }}>No gifts under the tree for you yet.</div>}
+            {giftState?.received.map(gift => <div key={gift.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 9px', borderBottom: '1px solid #2e412f' }}>
+              <div style={{ width: 42, height: 36, borderRadius: 7, background: gift.opened_at ? '#6b5b35' : '#b91c1c', border: '2px solid #e8cf83', position: 'relative', flex: '0 0 auto' }}>
+                <span style={{ position: 'absolute', left: '45%', top: 0, bottom: 0, width: 4, background: '#f3d36c' }} />
+                <span style={{ position: 'absolute', left: 0, right: 0, top: '42%', height: 4, background: '#f3d36c' }} />
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 12, fontWeight: 800 }}>From {gift.sender_username || 'an Aura citizen'}</div>
+                <div style={{ fontSize: 9, color: '#899588', marginTop: 2 }}>
+                  {gift.opened_at ? `Opened · ${fmtAura(Number(gift.amount || 0))} Aura` : gift.can_open ? 'Ready to open' : 'Wrapped · amount hidden until Christmas Day'}
+                </div>
+              </div>
+              {!gift.opened_at && gift.can_open && <button onClick={() => openChristmasGift(gift)} disabled={giftBusy} style={{ padding: '7px 9px', borderRadius: 8, border: '1px solid #d1aa4b', background: '#4b3b10', color: '#ffe89b', fontWeight: 900, cursor: 'pointer' }}>Open</button>}
+            </div>)}
+          </div>
+
+          {!!giftState?.sent.length && <div>
+            <div style={{ fontSize: 13, fontWeight: 900, marginBottom: 7 }}>Gifts you wrapped</div>
+            {giftState.sent.map(gift => <div key={gift.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0', borderBottom: '1px solid #2e412f', fontSize: 10 }}>
+              <span>🎁</span>
+              <div style={{ flex: 1 }}>To <strong>{gift.recipient_username}</strong></div>
+              <div style={{ color: '#e8d18f', fontWeight: 800 }}>{fmtAura(Number(gift.amount || 0))}</div>
+              <div style={{ color: gift.opened_at ? '#76b77d' : '#8e998b' }}>{gift.opened_at ? 'Opened' : 'Wrapped'}</div>
+            </div>)}
+          </div>}
+        </div>
+      </div>}
 
       {showStoryComposer && <div onClick={() => !storyBusy && setShowStoryComposer(false)} style={{ position: 'fixed', inset: 0, zIndex: 520, background: 'rgba(0,0,0,.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18 }}>
         <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 450, borderRadius: 18, background: '#151515', border: '1px solid #3c3c3c', padding: 16, boxShadow: '0 22px 70px rgba(0,0,0,.58)' }}>
