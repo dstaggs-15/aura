@@ -108,4 +108,122 @@ export default function AuraSquare({
   const load = async () => {
     const [cs, ls] = await Promise.all([
       supabase.from('aura_citizens').select('*').order('updated_at', { ascending: false }),
-      supabase.from('aura_letters').select('id,sender_i
+      supabase.from('aura_letters').select('id,sender_id,recipient_id,body,reply_to_id,opened_at,created_at')
+        .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`).order('created_at', { ascending: false }).limit(120),
+    ])
+    if (cs.error) console.warn('Aura Square citizens:', cs.error.message)
+    if (ls.error) console.warn('Aura Square letters:', ls.error.message)
+    if (cs.data) setCitizens(cs.data as Citizen[])
+    if (ls.data) setLetters(ls.data as Letter[])
+  }
+
+  useEffect(() => {
+    load()
+    const ch = supabase.channel(`aura-square-data-${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'aura_citizens' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'aura_letters' }, load)
+      .subscribe()
+    return () => { supabase.removeChannel(ch) }
+  }, [profile.id])
+
+  useEffect(() => { onUnreadChange?.(unread.length) }, [unread.length, onUnreadChange])
+
+  useEffect(() => {
+    setPositions(old => {
+      const next = { ...old }
+      profiles.forEach(p => { if (!next[p.id]) next[p.id] = basePosition(p.id) })
+      return next
+    })
+  }, [profiles])
+
+  useEffect(() => {
+    const room = supabase.channel('aura-square-room-v227', { config: { presence: { key: profile.id } } })
+    roomRef.current = room
+    room
+      .on('presence', { event: 'sync' }, () => {
+        const state = room.presenceState() as Record<string, any[]>
+        const ids = new Set<string>()
+        Object.entries(state).forEach(([key, value]) => ids.add(String(value?.[0]?.user_id || key)))
+        setOnline(ids)
+      })
+      .on('broadcast', { event: 'move' }, ({ payload }: any) => {
+        const id = String(payload?.user_id || '')
+        const x = Number(payload?.x), y = Number(payload?.y)
+        if (id && Number.isFinite(x) && Number.isFinite(y)) {
+          setPositions(old => ({ ...old, [id]: { x: clamp(x, 5, 95), y: clamp(y, 18, 84) } }))
+        }
+      })
+      .subscribe(async (status: string) => {
+        if (status === 'SUBSCRIBED') await room.track({ user_id: profile.id, at: new Date().toISOString() })
+      })
+    return () => { roomRef.current = null; supabase.removeChannel(room) }
+  }, [profile.id])
+
+  useEffect(() => {
+    const wander = window.setInterval(() => {
+      setPositions(old => {
+        const next = { ...old }
+        profiles.forEach(p => {
+          const q = next[p.id] || basePosition(p.id)
+          next[p.id] = { x: clamp(q.x + Math.random() * 7 - 3.5, 6, 94), y: clamp(q.y + Math.random() * 6 - 3, 20, 82) }
+        })
+        return next
+      })
+    }, 6200)
+    const talk = window.setInterval(() => setSpeechTick(v => v + 1), 5100)
+    return () => { window.clearInterval(wander); window.clearInterval(talk) }
+  }, [profiles])
+
+  useEffect(() => {
+    if (!initialRecipientId || !friendIds.has(initialRecipientId)) return
+    setComposeTo(initialRecipientId)
+    setReplyTo(null)
+    setMode('square')
+    onRecipientHandled?.()
+  }, [initialRecipientId, friendIds, onRecipientHandled])
+
+  const moveMe = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!squareRef.current || e.target !== e.currentTarget) return
+    const r = squareRef.current.getBoundingClientRect()
+    const p = { x: clamp((e.clientX - r.left) / r.width * 100, 6, 94), y: clamp((e.clientY - r.top) / r.height * 100, 20, 82) }
+    setPositions(old => ({ ...old, [profile.id]: p }))
+    roomRef.current?.send({ type: 'broadcast', event: 'move', payload: { user_id: profile.id, ...p } })
+  }
+
+  const startCustomize = () => {
+    const me = citizenMap.get(profile.id)
+    setDrawing(Array.isArray(me?.drawing) ? me!.drawing : [])
+    const p = [...(me?.phrases || [])].slice(0, 5)
+    while (p.length < 5) p.push('')
+    setPhrases(p)
+    setSelectedId(null)
+    setMode('customize')
+  }
+
+  const drawPoint = (e: ReactPointerEvent<SVGSVGElement>): Point | null => {
+    const svg = drawRef.current
+    if (!svg) return null
+    const r = svg.getBoundingClientRect()
+    return { x: clamp((e.clientX - r.left) / r.width * 100, 0, 100), y: clamp((e.clientY - r.top) / r.height * 140, 0, 140) }
+  }
+  const startStroke = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const p = drawPoint(e); if (!p) return
+    drawingRef.current = true
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setDrawing(old => old.length >= 55 ? old : [...old, { color: brushColor, width: brushWidth, points: [p] }])
+  }
+  const extendStroke = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (!drawingRef.current) return
+    const p = drawPoint(e); if (!p) return
+    setDrawing(old => {
+      if (!old.length || old.reduce((n, s) => n + s.points.length, 0) >= 1800) return old
+      const next = [...old], last = next[next.length - 1], prev = last.points[last.points.length - 1]
+      if (prev && Math.hypot(prev.x - p.x, prev.y - p.y) < 1.2) return old
+      next[next.length - 1] = { ...last, points: [...last.points, p] }
+      return next
+    })
+  }
+
+  const saveCitizen = async () => {
+    setBusy(true)
+    const clean = phrases.map(p => p.trim().slic
