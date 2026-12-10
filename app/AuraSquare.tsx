@@ -388,4 +388,30 @@ export default function AuraSquare({
         {letters.map(l => {
           const incoming = l.recipient_id === profile.id, otherId = incoming ? l.sender_id : l.recipient_id
           const other = profiles.find(p => p.id === otherId), isUnread = incoming && !l.opened_at
-          return <button key={l.id} onClick={() => viewLetter(l)} style={{ width: '100%', display: 'flex', gap: 9, alignItems: 'center', padding: '10px 8px', border: 0, borderBottom: '
+          return <button key={l.id} onClick={() => viewLetter(l)} style={{ width: '100%', display: 'flex', gap: 9, alignItems: 'center', padding: '10px 8px', border: 0, borderBottom: '1px solid #292929', background: isUnread ? '#211719' : 'transparent', color: '#eee', textAlign: 'left', cursor: 'pointer' }}>
+            <span style={{ fontSize: 21 }}>{isUnread ? '✉️' : '💌'}</span><div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12, fontWeight: isUnread ? 800 : 600 }}>{incoming ? 'From' : 'To'} {other?.username || 'citizen'}</div><div style={{ fontSize: 9, color: '#777', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.body}</div></div>
+          </button>
+        })}
+      </div>}
+
+      {composeTo && <div style={{ marginTop: 10, padding: 13, borderRadius: 15, background: '#171717', border: '1px solid #3a3a3a' }}>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 7 }}><div style={{ flex: 1, fontSize: 13, fontWeight: 800 }}>Letter to {profiles.find(p => p.id === composeTo)?.username || 'friend'}</div><button onClick={() => { setComposeTo(null); setReplyTo(null) }} style={{ border: 0, background: 'transparent', color: '#777', fontSize: 19, cursor: 'pointer' }}>×</button></div>
+        <textarea ref={letterRef} rows={5} maxLength={2000} placeholder="Write your letter..." style={{ width: '100%', padding: 11, resize: 'vertical', borderRadius: 9, border: '1px solid #b9aa89', background: '#f3ead2', color: '#342d23', fontFamily: 'Georgia,serif', fontSize: 16, lineHeight: 1.5, outline: 'none' }} />
+        <button onClick={sendLetter} disabled={busy} style={{ marginTop: 7, width: '100%', padding: '8px 11px', borderRadius: 8, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 800, cursor: 'pointer' }}>{busy ? 'Sending...' : 'Send with my Aura'}</button>
+      </div>}
+
+      {openLetter && <div onClick={() => setOpenLetter(null)} style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(0,0,0,.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18 }}>
+        <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 470, padding: '27px 25px', background: '#f3ead2', color: '#352d22', border: '1px solid #c9bb99', borderRadius: 5, boxShadow: '0 18px 60px rgba(0,0,0,.55)', fontFamily: 'Georgia,serif' }}>
+          <div style={{ fontSize: 11, color: '#776a54', marginBottom: 20 }}>{new Date(openLetter.created_at).toLocaleString()}</div>
+          <div style={{ fontSize: 18, marginBottom: 17 }}>Dear {profiles.find(p => p.id === openLetter.recipient_id)?.username || 'friend'},</div>
+          <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 17, lineHeight: 1.65, minHeight: 100 }}>{openLetter.body}</div>
+          <div style={{ marginTop: 22, fontSize: 16 }}>— {profiles.find(p => p.id === openLetter.sender_id)?.username || 'An Aura citizen'}</div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 22, fontFamily: 'system-ui,sans-serif' }}>
+            {openLetter.recipient_id === profile.id && friendIds.has(openLetter.sender_id) && <button onClick={() => beginLetter(openLetter.sender_id, openLetter.id)} style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: 0, background: '#4f6f9c', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Write back</button>}
+            <button onClick={() => setOpenLetter(null)} style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid #a89a7c', background: 'transparent', color: '#554b3b', fontWeight: 700, cursor: 'pointer' }}>Fold letter</button>
+          </div>
+        </div>
+      </div>}
+    </div>
+  )
+}
