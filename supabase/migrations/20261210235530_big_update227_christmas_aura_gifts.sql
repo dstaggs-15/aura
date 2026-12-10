@@ -22,6 +22,14 @@ create index if not exists christmas_aura_gifts_sender_idx
 
 alter table public.christmas_aura_gifts enable row level security;
 
+drop policy if exists christmas_gifts_no_direct_access on public.christmas_aura_gifts;
+create policy christmas_gifts_no_direct_access
+on public.christmas_aura_gifts
+for all
+to authenticated
+using (false)
+with check (false);
+
 revoke all on table public.christmas_aura_gifts from anon, authenticated;
 revoke all on sequence public.christmas_aura_gifts_id_seq from anon, authenticated;
 
