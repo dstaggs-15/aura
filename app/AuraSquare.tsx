@@ -8,6 +8,15 @@ import type { Friendship, Profile } from '@/lib/types'
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
 type Citizen = { user_id: string; drawing: Stroke[]; phrases: string[]; updated_at: string }
+type SquareStory = {
+  id: number
+  user_id: string
+  image_path: string
+  caption: string | null
+  aura: number
+  created_at: string
+  expires_at: string
+}
 type Letter = {
   id: number
   sender_id: string
@@ -20,6 +29,40 @@ type Letter = {
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
 const fmtAura = (n: number) => `${n >= 0 ? '+' : ''}${Number(n || 0).toLocaleString()}`
+const optimizeStoryImage = async (file: File, maxSide = 1400, quality = 0.8) => {
+  if (!file.type.startsWith('image/') || file.type === 'image/gif') return file
+  try {
+    const bitmap = await createImageBitmap(file)
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
+    const width = Math.max(1, Math.round(bitmap.width * scale))
+    const height = Math.max(1, Math.round(bitmap.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) { bitmap.close(); return file }
+    ctx.drawImage(bitmap, 0, 0, width, height)
+    bitmap.close()
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', quality))
+    if (!blob || (scale === 1 && blob.size >= file.size)) return file
+    return new File([blob], 'square-story.webp', { type: 'image/webp', lastModified: Date.now() })
+  } catch {
+    return file
+  }
+}
+const storyImageExt = (file: File) => {
+  if (file.type === 'image/webp') return 'webp'
+  if (file.type === 'image/png') return 'png'
+  if (file.type === 'image/jpeg') return 'jpg'
+  if (file.type === 'image/gif') return 'gif'
+  return file.name.split('.').pop()?.toLowerCase() || 'jpg'
+}
+const storyTimeLeft = (expiresAt: string, now = Date.now()) => {
+  const ms = Math.max(0, new Date(expiresAt).getTime() - now)
+  const hours = Math.floor(ms / 3600000)
+  const minutes = Math.max(0, Math.ceil((ms % 3600000) / 60000))
+  return hours > 0 ? `${hours}h ${minutes}m left` : `${minutes}m left`
+}
 const hashValue = (id: string) => {
   let h = 2166136261
   for (let i = 0; i < id.length; i++) {
@@ -75,6 +118,43 @@ function ClownFace() {
   )
 }
 
+function TownBackdrop() {
+  const buildings = [
+    { left: '4%', width: '19%', height: 88, body: '#d99a6c', roof: '#71453c', label: 'Aura Café', awning: '#f3d2a1' },
+    { left: '25%', width: '18%', height: 102, body: '#b7c9d8', roof: '#51667a', label: 'Post Office', awning: '#e6eef5' },
+    { left: '57%', width: '19%', height: 112, body: '#d9c5a3', roof: '#765d45', label: 'Town Hall', awning: '#f0e0c4' },
+    { left: '78%', width: '18%', height: 91, body: '#c7b5d8', roof: '#5f4c75', label: 'Aura Shop', awning: '#ece2f4' },
+  ]
+  return (
+    <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 0 }}>
+      <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(#b9d9ef 0 31%,#d8e6cd 31% 34%,#85a56c 34% 47%,#b9b09a 47% 100%)' }} />
+      <div style={{ position: 'absolute', width: 70, height: 70, borderRadius: '50%', right: '9%', top: 24, background: 'rgba(255,235,153,.72)', boxShadow: '0 0 35px rgba(255,226,123,.5)' }} />
+      {buildings.map((b, i) => (
+        <div key={b.label} style={{ position: 'absolute', left: b.left, bottom: '65%', width: b.width, height: b.height, background: b.body, border: '2px solid rgba(70,55,45,.35)', borderRadius: '8px 8px 2px 2px', boxShadow: '0 6px 8px rgba(0,0,0,.16)', zIndex: 2 }}>
+          <div style={{ position: 'absolute', left: -5, right: -5, top: -17, height: 24, background: b.roof, clipPath: i % 2 ? 'polygon(0 35%,50% 0,100% 35%,94% 100%,6% 100%)' : 'polygon(0 45%,100% 20%,94% 100%,6% 100%)', borderRadius: 4 }} />
+          <div style={{ position: 'absolute', left: '11%', right: '11%', top: 14, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>
+            {[0,1,2,3].map(n => <span key={n} style={{ height: 15, borderRadius: 3, background: 'linear-gradient(#bde1f5,#789db2)', border: '2px solid rgba(69,71,71,.35)' }} />)}
+          </div>
+          <div style={{ position: 'absolute', left: '9%', right: '9%', bottom: 22, height: 15, background: b.awning, borderRadius: '3px 3px 7px 7px', border: '1px solid rgba(70,55,45,.25)' }} />
+          <div style={{ position: 'absolute', left: '16%', width: '24%', bottom: 0, height: 27, background: '#5c463a', borderRadius: '5px 5px 0 0' }} />
+          <div style={{ position: 'absolute', right: '10%', bottom: 4, fontSize: 7, fontWeight: 900, letterSpacing: .3, color: '#493d35', background: 'rgba(255,255,255,.62)', padding: '2px 4px', borderRadius: 3 }}>{b.label}</div>
+        </div>
+      ))}
+      <div style={{ position: 'absolute', left: 0, right: 0, top: '43%', height: '10%', background: 'linear-gradient(#6e865a,#79915f)', borderTop: '2px solid rgba(53,71,43,.22)', borderBottom: '2px solid rgba(70,70,55,.18)' }} />
+      <div style={{ position: 'absolute', left: 0, right: 0, top: '50%', bottom: 0, background: 'repeating-linear-gradient(22deg,rgba(255,255,255,.05) 0 12px,rgba(82,74,62,.07) 12px 14px),repeating-linear-gradient(112deg,transparent 0 25px,rgba(78,69,59,.11) 25px 27px)' }} />
+      <div style={{ position: 'absolute', left: '50%', top: '8%', transform: 'translateX(-50%)', zIndex: 6, filter: 'drop-shadow(0 4px 3px rgba(0,0,0,.25))' }}>
+        <div style={{ width: 7, height: 58, margin: '24px auto 0', background: '#6b543b', borderRadius: 3 }} />
+        <div style={{ position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)', minWidth: 150, padding: '7px 13px', borderRadius: 7, border: '3px solid #e6d4a7', background: '#315b49', color: '#f6edcf', textAlign: 'center', fontSize: 12, fontWeight: 900, letterSpacing: .7, whiteSpace: 'nowrap', boxShadow: 'inset 0 0 0 1px #183b2d' }}>AURA TOWN SQUARE</div>
+      </div>
+      <div style={{ position: 'absolute', left: '50%', top: '55%', transform: 'translate(-50%,-50%)', width: 142, height: 142, borderRadius: '50%', border: '9px double rgba(103,92,74,.42)', background: 'radial-gradient(circle,#7fb9c4 0 28%,#c7c0ad 29% 39%,rgba(255,255,255,.08) 40% 100%)', boxShadow: '0 7px 12px rgba(0,0,0,.1)' }} />
+      {[10, 90].map((left, i) => <div key={left} style={{ position: 'absolute', left: `${left}%`, top: '41%', transform: 'translateX(-50%)', width: 34, height: 46 }}>
+        <div style={{ width: 9, height: 29, background: '#6b5038', margin: '17px auto 0', borderRadius: 4 }} />
+        <div style={{ position: 'absolute', top: 0, left: 0, width: 34, height: 29, borderRadius: '50%', background: i ? '#56864a' : '#4f8147', boxShadow: 'inset -5px -5px 0 rgba(0,0,0,.08)' }} />
+      </div>)}
+    </div>
+  )
+}
+
 function AuraBody({ drawing = [], size = 64, clown = false }: { drawing?: Stroke[]; size?: number; clown?: boolean }) {
   return (
     <svg viewBox="0 0 100 140" width={size} height={size * 1.4} aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
@@ -126,6 +206,17 @@ export default function AuraSquare({
   const [speechTick, setSpeechTick] = useState(0)
   const [busy, setBusy] = useState(false)
   const [votingId, setVotingId] = useState<string | null>(null)
+  const [stories, setStories] = useState<SquareStory[]>([])
+  const [storyUrls, setStoryUrls] = useState<Record<number, string>>({})
+  const [storyVotes, setStoryVotes] = useState<Record<number, number>>({})
+  const [openStory, setOpenStory] = useState<SquareStory | null>(null)
+  const [showStoryComposer, setShowStoryComposer] = useState(false)
+  const [storyFile, setStoryFile] = useState<File | null>(null)
+  const [storyPreview, setStoryPreview] = useState<string | null>(null)
+  const [storyCaption, setStoryCaption] = useState('')
+  const [storyBusy, setStoryBusy] = useState(false)
+  const [storyVotingId, setStoryVotingId] = useState<number | null>(null)
+  const [storyNow, setStoryNow] = useState(Date.now())
 
   const squareRef = useRef<HTMLDivElement>(null)
   const drawRef = useRef<SVGSVGElement>(null)
@@ -133,6 +224,7 @@ export default function AuraSquare({
   const letterRef = useRef<HTMLTextAreaElement>(null)
   const roomRef = useRef<any>(null)
   const wanderCursorRef = useRef(0)
+  const storyInputRef = useRef<HTMLInputElement>(null)
 
   const friendIds = useMemo(() => {
     const ids = new Set<string>()
@@ -144,19 +236,56 @@ export default function AuraSquare({
   }, [friendships, profile.id])
 
   const citizenMap = useMemo(() => new Map(citizens.map(c => [c.user_id, c])), [citizens])
+  const activeStories = useMemo(() => stories.filter(s => new Date(s.expires_at).getTime() > storyNow), [stories, storyNow])
+  const storyMap = useMemo(() => {
+    const map = new Map<string, SquareStory>()
+    activeStories.forEach(story => {
+      const existing = map.get(story.user_id)
+      if (!existing || new Date(story.created_at).getTime() > new Date(existing.created_at).getTime()) map.set(story.user_id, story)
+    })
+    return map
+  }, [activeStories])
+  const myStory = storyMap.get(profile.id) || null
   const unread = letters.filter(l => l.recipient_id === profile.id && !l.opened_at)
   const selected = profiles.find(p => p.id === selectedId) || null
+  const openStoryOwner = openStory ? profiles.find(p => p.id === openStory.user_id) || null : null
 
   const load = async () => {
-    const [cs, ls] = await Promise.all([
+    const [cs, ls, ss] = await Promise.all([
       supabase.from('aura_citizens').select('*').order('updated_at', { ascending: false }),
       supabase.from('aura_letters').select('id,sender_id,recipient_id,body,reply_to_id,opened_at,created_at')
         .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`).order('created_at', { ascending: false }).limit(120),
+      supabase.from('square_stories').select('id,user_id,image_path,caption,aura,created_at,expires_at')
+        .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(200),
     ])
     if (cs.error) console.warn('Aura Square citizens:', cs.error.message)
     if (ls.error) console.warn('Aura Square letters:', ls.error.message)
+    if (ss.error) console.warn('Aura Square stories:', ss.error.message)
     if (cs.data) setCitizens(cs.data as Citizen[])
     if (ls.data) setLetters(ls.data as Letter[])
+
+    const rows = (ss.data || []) as SquareStory[]
+    setStories(rows)
+    const urls: Record<number, string> = {}
+    await Promise.all(rows.map(async story => {
+      const secondsRemaining = Math.floor((new Date(story.expires_at).getTime() - Date.now()) / 1000)
+      if (secondsRemaining <= 0 || !story.image_path) return
+      const signedFor = Math.max(1, Math.min(240, secondsRemaining))
+      const { data, error } = await supabase.storage.from('square-stories').createSignedUrl(story.image_path, signedFor)
+      if (!error && data?.signedUrl) urls[story.id] = data.signedUrl
+    }))
+    setStoryUrls(urls)
+
+    if (rows.length) {
+      const { data: voteRows, error: voteError } = await supabase.from('square_story_votes')
+        .select('story_id,value').in('story_id', rows.map(s => s.id))
+      if (voteError) console.warn('Aura Square story votes:', voteError.message)
+      const nextVotes: Record<number, number> = {}
+      ;(voteRows || []).forEach((v: any) => { nextVotes[Number(v.story_id)] = Number(v.value) })
+      setStoryVotes(nextVotes)
+    } else {
+      setStoryVotes({})
+    }
   }
 
   useEffect(() => {
@@ -164,11 +293,22 @@ export default function AuraSquare({
     const ch = supabase.channel(`aura-square-data-${profile.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'aura_citizens' }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'aura_letters' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'square_stories' }, load)
       .subscribe()
-    return () => { supabase.removeChannel(ch) }
+    const refresh = window.setInterval(load, 210000)
+    return () => { window.clearInterval(refresh); supabase.removeChannel(ch) }
   }, [profile.id])
 
   useEffect(() => { onUnreadChange?.(unread.length) }, [unread.length, onUnreadChange])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setStoryNow(Date.now()), 30000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  useEffect(() => () => {
+    if (storyPreview) URL.revokeObjectURL(storyPreview)
+  }, [storyPreview])
 
   useEffect(() => {
     setPositions(old => {
@@ -339,6 +479,66 @@ export default function AuraSquare({
     await load()
   }
 
+  const pickStoryImage = (file: File | null) => {
+    if (storyPreview) URL.revokeObjectURL(storyPreview)
+    setStoryFile(file)
+    setStoryPreview(file ? URL.createObjectURL(file) : null)
+  }
+
+  const postSquareStory = async () => {
+    if (!storyFile || storyBusy) return notify('Choose a picture for your Square post first', 'neg')
+    setStoryBusy(true)
+    const optimized = await optimizeStoryImage(storyFile)
+    const ext = storyImageExt(optimized)
+    const path = `${profile.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+    const { error: uploadError } = await supabase.storage.from('square-stories').upload(path, optimized, {
+      upsert: false,
+      cacheControl: '3600',
+      contentType: optimized.type || undefined,
+    })
+    if (uploadError) {
+      setStoryBusy(false)
+      return notify(`Square photo upload failed: ${uploadError.message}`, 'neg')
+    }
+
+    const { error } = await supabase.rpc('create_square_story', {
+      p_image_path: path,
+      p_caption: storyCaption.trim().slice(0, 280) || null,
+    })
+    if (error) {
+      await supabase.storage.from('square-stories').remove([path])
+      setStoryBusy(false)
+      return notify(error.message, 'neg')
+    }
+
+    setStoryBusy(false)
+    setShowStoryComposer(false)
+    setStoryCaption('')
+    pickStoryImage(null)
+    notify('Posted in Aura Square for 12 hours', 'pos')
+    await load()
+  }
+
+  const castStoryVote = async (story: SquareStory, value: number) => {
+    if (story.user_id === profile.id || storyVotingId) return
+    if (![5, 1, 0, -1, -5].includes(value)) return
+    setStoryVotingId(story.id)
+    const { data, error } = await supabase.rpc('cast_square_story_vote', {
+      p_story_id: story.id,
+      p_value: value,
+    })
+    setStoryVotingId(null)
+    if (error) return notify(error.message, 'neg')
+
+    setStoryVotes(old => ({ ...old, [story.id]: value }))
+    if (data && typeof data === 'object' && 'story_aura' in data) {
+      const storyAura = Number((data as any).story_aura)
+      setStories(old => old.map(s => s.id === story.id ? { ...s, aura: storyAura } : s))
+      setOpenStory(old => old?.id === story.id ? { ...old, aura: storyAura } : old)
+    }
+    notify(`Square vote set to ${value > 0 ? '+' : ''}${value}`, 'pos')
+  }
+
   const voteOneAura = async (targetId: string) => {
     if (!onVote || targetId === profile.id || votingId) return
     setVotingId(targetId)
@@ -376,6 +576,7 @@ export default function AuraSquare({
           <div style={{ fontSize: 20, fontWeight: 800 }}>Aura Square</div>
           <div style={{ fontSize: 11, color: '#777', marginTop: 2 }}>The town square for the citizens of Aura. Tap the plaza to move your Aura.</div>
         </div>
+        <button onClick={() => { setShowStoryComposer(true); setMode('square') }} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #eab308', background: myStory ? '#3c3215' : '#1d1a10', color: '#f5cf55', fontWeight: 800, cursor: 'pointer' }}>{myStory ? 'Replace Square Post' : 'Post in Square'}</button>
         <button onClick={startCustomize} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #3b82f6', background: mode === 'customize' ? '#1e3a5f' : '#161616', color: '#8ab8ff', fontWeight: 700, cursor: 'pointer' }}>Customize</button>
         <button onClick={() => setMode(mode === 'letters' ? 'square' : 'letters')} style={{ position: 'relative', padding: '8px 11px', borderRadius: 9, border: '1px solid #444', background: mode === 'letters' ? '#242424' : '#161616', color: '#ddd', fontWeight: 700, cursor: 'pointer' }}>
           Letters
@@ -386,19 +587,31 @@ export default function AuraSquare({
       {mode === 'square' && (
         <div ref={squareRef} onPointerDown={moveMe} style={{
           position: 'relative', height: 540, overflow: 'hidden', borderRadius: 20, border: '1px solid #3b3b3b',
-          background: 'radial-gradient(circle at 50% 56%,#d8d0b8 0 20%,transparent 21%),linear-gradient(26deg,transparent 47%,#b8b09b 48% 52%,transparent 53%),linear-gradient(-28deg,transparent 47%,#b8b09b 48% 52%,transparent 53%),linear-gradient(#8fa978 0 68%,#72895f 68% 100%)',
+          background: '#9fba85',
           cursor: 'crosshair', userSelect: 'none',
         }}>
-          <div style={{ position: 'absolute', left: 12, top: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.72)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{online.size} here now · {profiles.length} citizens</div>
+          <TownBackdrop />
+          <div style={{ position: 'absolute', left: 12, top: 12, zIndex: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.78)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{online.size} here now · {profiles.length} citizens · {activeStories.length} square posts</div>
           {profiles.map((p, i) => {
             const pos = positions[p.id] || spreadPosition(p.id, i, profiles.length)
             const citizen = citizenMap.get(p.id), t = tier(Number(p.aura))
-            const sayings = citizen?.phrases || [], saying = sayings.length ? sayings[(speechTick + i) % sayings.length] : ''
+            const story = storyMap.get(p.id)
+            const sayings = citizen?.phrases || [], saying = !story && sayings.length ? sayings[(speechTick + i) % sayings.length] : ''
             return (
               <button key={p.id} onPointerDown={e => e.stopPropagation()} onClick={() => setSelectedId(p.id)} style={{
                 position: 'absolute', left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%,-50%)',
                 transition: 'left 2.15s cubic-bezier(.22,.75,.3,1),top 2.15s cubic-bezier(.22,.75,.3,1)', background: 'transparent', border: 0, padding: 0, cursor: 'pointer', zIndex: Math.round(pos.y),
               }}>
+                {story && <div
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={e => { e.stopPropagation(); setOpenStory(story) }}
+                  title={`Open ${p.username}'s 12-hour Square post`}
+                  style={{ position: 'absolute', left: '50%', bottom: '100%', width: 48, height: 48, marginBottom: 6, transform: 'translateX(-50%)', padding: 3, borderRadius: 14, background: '#fff', border: '3px solid #f5c542', boxShadow: '0 5px 13px rgba(0,0,0,.28)', overflow: 'hidden', zIndex: 15, cursor: 'pointer' }}>
+                  {storyUrls[story.id]
+                    ? <img src={storyUrls[story.id]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 9, display: 'block' }} />
+                    : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 9, background: '#efe6c9', color: '#8a6d20', fontSize: 19 }}>▧</div>}
+                  <span style={{ position: 'absolute', right: 1, bottom: 1, minWidth: 16, height: 16, borderRadius: 99, background: '#111', color: '#fff', fontSize: 7, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 3px' }}>12h</span>
+                </div>}
                 {saying && <div style={{ position: 'absolute', left: '50%', bottom: '100%', width: 145, marginBottom: 4, transform: 'translateX(-50%)', padding: '6px 8px', borderRadius: '10px 10px 10px 3px', background: 'rgba(255,255,255,.94)', border: '1px solid rgba(0,0,0,.14)', color: '#222', fontSize: 9, overflowWrap: 'anywhere', animation: 'auraTalk227 2.4s ease-in-out infinite' }}>{saying}</div>}
                 <div style={{ position: 'relative', transform: `scale(${t.scale})`, transformOrigin: 'bottom center', animation: `auraHop227 ${1.35 + (i % 6) * .1}s ease-in-out infinite` }}>
                   <div style={{ position: 'absolute', inset: '26% 10% 2%', borderRadius: '50%', boxShadow: `0 0 14px 3px ${t.glow}66` }} />
@@ -437,6 +650,60 @@ export default function AuraSquare({
           </div>}
         </div>
       )}
+
+      {showStoryComposer && <div onClick={() => !storyBusy && setShowStoryComposer(false)} style={{ position: 'fixed', inset: 0, zIndex: 520, background: 'rgba(0,0,0,.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18 }}>
+        <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 450, borderRadius: 18, background: '#151515', border: '1px solid #3c3c3c', padding: 16, boxShadow: '0 22px 70px rgba(0,0,0,.58)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 18, fontWeight: 900 }}>Post in Aura Square</div>
+              <div style={{ fontSize: 10, color: '#777', marginTop: 2 }}>Your picture appears above your Aura for exactly 12 hours and replaces your speech bubble while active.</div>
+            </div>
+            <button onClick={() => setShowStoryComposer(false)} disabled={storyBusy} style={{ border: 0, background: 'transparent', color: '#888', fontSize: 22, cursor: 'pointer' }}>×</button>
+          </div>
+
+          <input ref={storyInputRef} type="file" accept="image/*" hidden onChange={e => pickStoryImage(e.target.files?.[0] || null)} />
+          <button onClick={() => storyInputRef.current?.click()} style={{ width: '100%', minHeight: 210, borderRadius: 14, border: '1px dashed #666', background: '#202020', overflow: 'hidden', padding: 0, cursor: 'pointer', color: '#aaa' }}>
+            {storyPreview
+              ? <img src={storyPreview} alt="Square post preview" style={{ width: '100%', maxHeight: 340, objectFit: 'contain', display: 'block', background: '#0d0d0d' }} />
+              : <div style={{ padding: 45 }}><div style={{ fontSize: 32, marginBottom: 8 }}>▧</div><div style={{ fontWeight: 800 }}>Choose a picture</div><div style={{ fontSize: 10, color: '#666', marginTop: 4 }}>Tap to pick from your photos</div></div>}
+          </button>
+
+          <textarea value={storyCaption} onChange={e => setStoryCaption(e.target.value)} maxLength={280} rows={3} placeholder="Optional caption..." style={{ width: '100%', marginTop: 10, padding: 10, resize: 'vertical', borderRadius: 10, border: '1px solid #3b3b3b', background: '#202020', color: '#eee', fontSize: 16, fontFamily: 'inherit', outline: 'none' }} />
+          <div style={{ textAlign: 'right', color: '#555', fontSize: 8 }}>{storyCaption.length}/280</div>
+          <button onClick={postSquareStory} disabled={storyBusy || !storyFile} style={{ width: '100%', marginTop: 8, padding: '10px 12px', borderRadius: 10, border: 0, background: storyFile ? '#e5b62f' : '#4e452d', color: storyFile ? '#15120a' : '#8b8168', fontWeight: 900, cursor: storyBusy || !storyFile ? 'default' : 'pointer' }}>{storyBusy ? 'Posting...' : myStory ? 'Replace my 12-hour post' : 'Post for 12 hours'}</button>
+        </div>
+      </div>}
+
+      {openStory && <div onClick={() => setOpenStory(null)} style={{ position: 'fixed', inset: 0, zIndex: 515, background: 'rgba(0,0,0,.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+        <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 470, maxHeight: '92vh', overflowY: 'auto', borderRadius: 18, background: '#111', border: '1px solid #353535', color: '#eee', boxShadow: '0 20px 70px rgba(0,0,0,.6)' }}>
+          <div style={{ padding: '11px 13px', display: 'flex', alignItems: 'center', gap: 9 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 900 }}>{openStoryOwner?.username || 'Aura citizen'} · Square Post</div>
+              <div style={{ fontSize: 9, color: '#777', marginTop: 2 }}>{storyTimeLeft(openStory.expires_at, storyNow)} · {fmtAura(Number(openStory.aura))} story aura</div>
+            </div>
+            <button onClick={() => setOpenStory(null)} style={{ border: 0, background: 'transparent', color: '#888', fontSize: 22, cursor: 'pointer' }}>×</button>
+          </div>
+          <div style={{ background: '#050505', minHeight: 230, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            {storyUrls[openStory.id]
+              ? <img src={storyUrls[openStory.id]} alt={`${openStoryOwner?.username || 'Aura'} Square post`} style={{ width: '100%', maxHeight: '62vh', objectFit: 'contain', display: 'block' }} />
+              : <div style={{ padding: 70, color: '#777' }}>Story image is refreshing...</div>}
+          </div>
+          {openStory.caption && <div style={{ padding: '12px 14px 3px', fontSize: 14, lineHeight: 1.45, overflowWrap: 'anywhere' }}>{openStory.caption}</div>}
+          <div style={{ padding: 14 }}>
+            {openStory.user_id === profile.id
+              ? <div style={{ padding: '9px 10px', borderRadius: 10, background: '#1b1b1b', color: '#888', fontSize: 10, textAlign: 'center' }}>This is your Square post. Other citizens can vote on it until it expires.</div>
+              : <>
+                <div style={{ fontSize: 10, color: '#777', marginBottom: 7, textAlign: 'center' }}>Vote Aura on this Square post</div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: 6 }}>
+                  {[5, 1, 0, -1, -5].map(value => {
+                    const active = storyVotes[openStory.id] === value
+                    return <button key={value} onClick={() => castStoryVote(openStory, value)} disabled={storyVotingId === openStory.id} style={{ padding: '9px 3px', borderRadius: 9, border: `1px solid ${active ? '#eab308' : '#3d3d3d'}`, background: active ? '#3d3212' : '#1b1b1b', color: value > 0 ? '#7db5ff' : value < 0 ? '#ff8c8c' : '#ddd', fontSize: 12, fontWeight: 900, cursor: storyVotingId === openStory.id ? 'default' : 'pointer' }}>{value > 0 ? '+' : ''}{value}</button>
+                  })}
+                </div>
+              </>}
+          </div>
+        </div>
+      </div>}
 
       {mode === 'customize' && <div style={{ background: '#161616', border: '1px solid #333', borderRadius: 18, padding: 16 }}>
         <div style={{ fontSize: 18, fontWeight: 800 }}>Customize your Aura</div>
