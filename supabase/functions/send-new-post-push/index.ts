@@ -149,7 +149,7 @@ Deno.serve(async req => {
     }
 
     const { data: post } = await admin.from('posts')
-      .select('id,user_id,text,profiles!posts_user_id_fkey(username,is_member)')
+      .select('id,user_id,text,visibility,profiles!posts_user_id_fkey(username,is_member)')
       .eq('id', post_id)
       .single()
 
@@ -163,7 +163,23 @@ Deno.serve(async req => {
       .eq('notify_new_posts', true)
       .neq('id', user.id)
 
-    const recipientIds = (recipients || []).map(r => r.id)
+    let recipientIds = (recipients || []).map(r => r.id)
+
+    // BIG UPDATE227: friends-only posts must never fan out to nonfriends.
+    if (post.visibility === 'friends') {
+      const { data: friendships } = await admin.from('friendships')
+        .select('requester_id,addressee_id')
+        .eq('status', 'accepted')
+        .or(`requester_id.eq.${user.id},addressee_id.eq.${user.id}`)
+
+      const friendIds = new Set<string>()
+      for (const friendship of friendships || []) {
+        if (friendship.requester_id === user.id) friendIds.add(friendship.addressee_id)
+        if (friendship.addressee_id === user.id) friendIds.add(friendship.requester_id)
+      }
+      recipientIds = recipientIds.filter(id => friendIds.has(id))
+    }
+
     if (!recipientIds.length) return Response.json({ ok: true, sent: 0 }, { headers: cors })
 
     const { data: alreadySent } = await admin.from('notifications')
