@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, memo } from 'react'
 import { supabase } from '@/lib/supabase'
 import { Profile, Post, Comment, LedgerEntry, Friendship, Announcement } from '@/lib/types'
+import AuraSquare from './AuraSquare'
 
 const VOTE_OPTS = [-50, -25, -10, -5, -1, 1, 5, 10, 25, 50]
 const AURA_TIME_ZONE = 'America/Chicago'
@@ -260,6 +261,7 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
             {isJester(owner, profiles) && <span title="Jester — lowest Aura" style={{ fontSize: 14 }}>🃏</span>}
             {cc > 0 && <span style={{ fontSize: 13 }}>{'🤡'.repeat(cc)}</span>}
             {owner.streak >= 3 && <span style={{ fontSize: 12, color: S.fire }}>🔥{owner.streak}</span>}
+            {post.visibility === 'friends' && <span title="Only accepted friends can see this" style={{ fontSize: 9, fontWeight: 700, color: '#a7c7ff', background: S.blueDim, border: `1px solid ${S.blue}55`, padding: '2px 6px', borderRadius: 20 }}>👥 friends</span>}
             <span style={{ fontSize: 11, color: S.text3, marginLeft: 'auto' }}>{timeAgo(post.created_at)}</span>
           </div>
           {editingPost ? (
@@ -485,6 +487,10 @@ export default function Home() {
   const [tab, setTab] = useState('feed')
   const [lbTab, setLbTab] = useState('people')
   const [filter, setFilter] = useState('recent')
+  const [postVisibility, setPostVisibility] = useState<'public' | 'friends'>('public')
+  const [unreadLetters, setUnreadLetters] = useState(0)
+  const [squareRecipientId, setSquareRecipientId] = useState<string | null>(null)
+  const [showHelp, setShowHelp] = useState(false)
   const [visibleFeedPosts, setVisibleFeedPosts] = useState(40)
   const [composing, setComposing] = useState(false)
   const [posting, setPosting] = useState(false)
@@ -631,6 +637,19 @@ export default function Home() {
     }
   }, [profile?.id])
 
+  useEffect(() => {
+    if (!profile?.id) return
+    const loadUnreadLetters = async () => {
+      const { count, error } = await supabase.from('aura_letters').select('id', { count: 'exact', head: true }).eq('recipient_id', profile.id).is('opened_at', null)
+      if (!error) setUnreadLetters(count || 0)
+    }
+    loadUnreadLetters()
+    const letterChannel = supabase.channel(`aura-letter-badge-${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'aura_letters' }, loadUnreadLetters)
+      .subscribe()
+    return () => { supabase.removeChannel(letterChannel) }
+  }, [profile?.id])
+
   const notify = (msg: string, type = 'neutral') => {
     setToast({ msg, type })
     if (toastTimer.current) clearTimeout(toastTimer.current)
@@ -770,6 +789,7 @@ export default function Home() {
       image_urls: imageUrls,
       callout_target_id: calloutMode ? selectedCalloutTargets[0] : null,
       callout_sentiment: calloutMode ? calloutSentiment : null,
+      visibility: postVisibility,
     }).select('*').single()
 
     if (postError) {
@@ -798,10 +818,13 @@ export default function Home() {
       setShowCalloutPicker(false)
       setCalloutMode(false)
       setCalloutSentiment('good')
+      setPostVisibility('public')
       setComposing(false)
-      notify('Posted 🔥')
-      const { error: pushError } = await supabase.functions.invoke('send-new-post-push', { body: { post_id: data.id } })
-      if (pushError) console.warn('Push fanout failed:', pushError.message)
+      notify(postVisibility === 'friends' ? 'Posted to friends 🔒' : 'Posted 🔥')
+      if (postVisibility === 'public') {
+        const { error: pushError } = await supabase.functions.invoke('send-new-post-push', { body: { post_id: data.id } })
+        if (pushError) console.warn('Push fanout failed:', pushError.message)
+      }
     }
     setPosting(false)
   }
@@ -974,10 +997,14 @@ export default function Home() {
   }
 
   const checkedInToday = profile?.last_checkin === auraToday()
-  const weeklyPosts = posts.filter(p => new Date(p.created_at) >= currentWeekStart())
+  const weeklyPosts = posts.filter(p => p.visibility !== 'friends' && new Date(p.created_at) >= currentWeekStart())
   const topPost = [...weeklyPosts].sort((a, b) => b.aura - a.aura)[0]
   const topPostUser = topPost ? profiles.find(p => p.id === topPost.user_id) : null
-  const sorted = [...posts].sort((a, b) => filter === 'trending' ? b.aura - a.aura : new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+  const acceptedFriendIds = new Set(friendships.filter(f => f.status === 'accepted').map(f => f.requester_id === profile?.id ? f.addressee_id : f.requester_id))
+  const friendProfiles = profiles.filter(p => acceptedFriendIds.has(p.id))
+  const sorted = [...posts]
+    .filter(p => filter === 'friends' ? acceptedFriendIds.has(p.user_id) : true)
+    .sort((a, b) => filter === 'trending' ? b.aura - a.aura : new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 
   const getBadges = (p: any) => {
     const b = ['🌐 Joined']
@@ -1000,7 +1027,8 @@ export default function Home() {
   )
 
   const otherProfiles = profiles.filter(p => p.id !== profile.id)
-  const TABS = ['feed', 'announcements', 'leaderboard', 'friends', 'bank', 'help', 'profile']
+  const composerProfiles = postVisibility === 'friends' ? friendProfiles : otherProfiles
+  const TABS = ['feed', 'leaderboard', 'square', 'friends', 'announcements', 'profile']
 
   return (
     <div style={{ minHeight: '100vh', width: '100%', maxWidth: '100vw', overflowX: 'hidden', background: S.bg, fontFamily: "'Outfit', sans-serif", color: S.text }}>
@@ -1013,6 +1041,8 @@ export default function Home() {
         ::-webkit-scrollbar-track { background: ${S.bg}; }
         ::-webkit-scrollbar-thumb { background: ${S.border2}; border-radius: 4px; }
         .photo-carousel::-webkit-scrollbar { display: none; }
+        .aura-main-nav { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); }
+        @media (max-width: 640px) { .aura-main-nav { grid-template-columns:repeat(3,minmax(0,1fr)); } }
         textarea, input[type="text"], input[type="email"], input[type="password"] {
           direction: ltr !important; unicode-bidi: plaintext !important; text-align: left !important;
         }
@@ -1169,15 +1199,16 @@ export default function Home() {
         {topPostUser && <><span style={{ color: S.border2 }}>·</span><span style={{ color: usernameColor(topPostUser) }}>👑 {topPostUser.username} leading</span></>}
       </div>
 
-      <div style={{ background: S.card, borderBottom: `1px solid ${S.border}`, display: 'flex', overflowX: 'auto', WebkitOverflowScrolling: 'touch' } as any}>
+      <div className="aura-main-nav" style={{ background: S.card, borderBottom: `1px solid ${S.border}` }}>
         {TABS.map(t => (
-          <button key={t} onClick={() => setTab(t)} style={{ padding: '14px 18px', fontSize: 13, fontWeight: tab === t ? 600 : 400, color: tab === t ? S.text : S.text3, background: 'transparent', border: 'none', borderBottom: tab === t ? `2px solid ${S.blue}` : '2px solid transparent', cursor: 'pointer', textTransform: 'capitalize', whiteSpace: 'nowrap' }}>
-            {t === 'bank' ? '🏦 Bank' : t === 'help' ? '❓ Help' : t === 'announcements' ? '📣 Announcements' : t.charAt(0).toUpperCase() + t.slice(1)}
+          <button key={t} onClick={() => setTab(t)} style={{ position: 'relative', minWidth: 0, padding: '12px 5px', fontSize: 12, fontWeight: tab === t ? 700 : 500, color: tab === t ? S.text : S.text3, background: tab === t ? S.card2 : 'transparent', border: 'none', borderBottom: tab === t ? `2px solid ${S.blue}` : '2px solid transparent', cursor: 'pointer', whiteSpace: 'normal', lineHeight: 1.15 }}>
+            {t === 'square' ? 'Aura Square' : t === 'announcements' ? 'Announcements' : t.charAt(0).toUpperCase() + t.slice(1)}
+            {t === 'square' && unreadLetters > 0 && <span style={{ position: 'absolute', top: 6, right: 7, minWidth: 17, height: 17, padding: '0 4px', borderRadius: 99, background: S.red, color: '#fff', border: `2px solid ${S.card}`, fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unreadLetters}</span>}
           </button>
         ))}
       </div>
 
-      <div style={{ maxWidth: 600, margin: '0 auto', padding: 14 }}>
+      <div style={{ maxWidth: tab === 'square' ? 820 : 600, margin: '0 auto', padding: 14 }}>
 
         {tab === 'feed' && <>
           {composing ? (
@@ -1187,6 +1218,15 @@ export default function Home() {
                 <textarea id="post-textarea" defaultValue="" onChange={e => { draftRef.current = e.target.value }} placeholder="what happened?" rows={3} dir="ltr" autoComplete="off"
                   style={{ flex: 1, border: 'none', background: 'transparent', color: S.text, fontSize: 16, lineHeight: 1.6, resize: 'none', fontFamily: 'inherit', outline: 'none', direction: 'ltr', unicodeBidi: 'plaintext', textAlign: 'left' } as any} />
               </div>
+              <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap', marginBottom: 11, padding: '8px 10px', borderRadius: 10, background: S.card2 }}>
+                <span style={{ fontSize: 10, color: S.text3, fontWeight: 700, textTransform: 'uppercase', letterSpacing: .7 }}>Who can see this?</span>
+                {(['public', 'friends'] as const).map(v => (
+                  <button key={v} type="button" onClick={() => { setPostVisibility(v); if (v === 'friends') { setSelectedTags(t => t.filter(id => acceptedFriendIds.has(id))); setSelectedCalloutTargets(t => t.filter(id => acceptedFriendIds.has(id))) } }} style={{ padding: '5px 9px', borderRadius: 20, border: `1px solid ${postVisibility === v ? S.blue : S.border2}`, background: postVisibility === v ? S.blueDim : 'transparent', color: postVisibility === v ? S.blue : S.text2, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
+                    {v === 'public' ? 'Everyone' : `Friends only (${friendProfiles.length})`}
+                  </button>
+                ))}
+              </div>
+              {postVisibility === 'friends' && <div style={{ fontSize: 10, color: S.text3, margin: '-5px 2px 10px' }}>Only accepted friends can load, vote on, or comment on this post. It will not compete for the public weekly prize.</div>}
               {postImages.length > 0 && (
                 <div style={{ display: 'grid', gridTemplateColumns: postImages.length === 1 ? '1fr' : 'repeat(3, minmax(0, 1fr))', gap: 6, marginBottom: 10 }}>
                   {postImages.map((file, index) => (
@@ -1261,7 +1301,7 @@ export default function Home() {
                   </div>
                 </div>
                 {showTagPicker && (
-                  <TagPicker profiles={otherProfiles} selected={selectedTags}
+                  <TagPicker profiles={composerProfiles} selected={selectedTags}
                     onToggle={id => setSelectedTags(t => t.includes(id) ? t.filter(x => x !== id) : [...t, id])} />
                 )}
               </div>
@@ -1273,9 +1313,9 @@ export default function Home() {
             </button>
           )}
           <div style={{ display: 'flex', gap: 7, marginBottom: 14 }}>
-            {['recent', 'trending'].map(f => (
+            {['recent', 'trending', 'friends'].map(f => (
               <button key={f} onClick={() => { setFilter(f); setVisibleFeedPosts(40) }} style={{ padding: '6px 16px', borderRadius: 20, fontSize: 12, fontWeight: 500, border: `1px solid ${filter === f ? S.blue : S.border2}`, background: filter === f ? S.blueDim : 'transparent', color: filter === f ? S.blue : S.text2, cursor: 'pointer' }}>
-                {f === 'trending' ? '🔥 Trending' : 'Recent'}
+                {f === 'trending' ? '🔥 Trending' : f === 'friends' ? '👥 Friends' : 'Recent'}
               </button>
             ))}
           </div>
@@ -1295,13 +1335,25 @@ export default function Home() {
           )}
         </>}
 
+        {tab === 'square' && <AuraSquare
+          profile={profile}
+          profiles={profiles}
+          friendships={friendships}
+          initialRecipientId={squareRecipientId}
+          onRecipientHandled={() => setSquareRecipientId(null)}
+          onUnreadChange={setUnreadLetters}
+          onOpenProfile={setModalProfile}
+          notify={notify}
+        />}
+
         {tab === 'leaderboard' && <>
-          <div style={{ display: 'flex', gap: 7, marginBottom: 14 }}>
+          <div style={{ display: 'flex', gap: 7, marginBottom: 14, alignItems: 'center', flexWrap: 'wrap' }}>
             {['people', 'posts'].map(t => (
               <button key={t} onClick={() => setLbTab(t)} style={{ padding: '6px 16px', borderRadius: 20, fontSize: 12, fontWeight: 500, border: `1px solid ${lbTab === t ? S.blue : S.border2}`, background: lbTab === t ? S.blueDim : 'transparent', color: lbTab === t ? S.blue : S.text2, cursor: 'pointer' }}>
                 {t === 'posts' ? '🔥 Posts' : '👤 People'}
               </button>
             ))}
+            <button onClick={() => setLbTab('bank')} style={{ marginLeft: 'auto', padding: '6px 12px', borderRadius: 9, fontSize: 11, fontWeight: 700, border: `1px solid ${lbTab === 'bank' ? S.blue : S.border2}`, background: lbTab === 'bank' ? S.blueDim : 'transparent', color: lbTab === 'bank' ? S.blue : S.text2, cursor: 'pointer' }}>🏦 Bank</button>
           </div>
           {lbTab === 'people' && [...profiles].sort((a, b) => b.aura - a.aura).map((u, i) => {
             const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : null
@@ -1346,6 +1398,14 @@ export default function Home() {
         </>}
 
         {tab === 'friends' && <>
+          <Card style={{ padding: 16, marginBottom: 10, background: '#121923', borderColor: '#284367' }}>
+            <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 5 }}>Friends do more in BIG UPDATE227</div>
+            <div style={{ color: S.text2, fontSize: 12, lineHeight: 1.5, marginBottom: 11 }}>Friends can see friends-only posts and exchange private letters through Aura Square.</div>
+            <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+              <button onClick={() => { setFilter('friends'); setVisibleFeedPosts(40); setTab('feed') }} style={{ padding: '7px 11px', borderRadius: 9, border: `1px solid ${S.blue}`, background: S.blueDim, color: S.blue, fontWeight: 700, cursor: 'pointer' }}>👥 Friends feed</button>
+              <button onClick={() => setTab('square')} style={{ padding: '7px 11px', borderRadius: 9, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontWeight: 700, cursor: 'pointer' }}>Go to Aura Square</button>
+            </div>
+          </Card>
           <Card style={{ padding: 18, marginBottom: 10 }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: S.text3, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 12 }}>Friend requests</div>
             {friendships.filter(f => f.status === 'pending' && f.addressee_id === profile.id).length === 0 && <p style={{ fontSize: 13, color: S.text3 }}>No pending requests.</p>}
@@ -1367,18 +1427,26 @@ export default function Home() {
               const friendId = f.requester_id === profile.id ? f.addressee_id : f.requester_id
               const u = profiles.find(p => p.id === friendId)
               if (!u) return null
-              return <div key={f.id} onClick={() => setModalProfile(u)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: `1px solid ${S.border}`, cursor: 'pointer' }}>
-                <Av p={u} size={36} />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: usernameColor(u) }}>{u.username} {clownCount(u.aura) > 0 && '🤡'.repeat(clownCount(u.aura))}</div>
-                  <div style={{ fontSize: 11, color: S.text3 }}>{fmtAura(u.aura)} aura</div>
+              const latestFriendPost = posts.find(p => p.user_id === friendId)
+              return <div key={f.id} style={{ padding: '11px 0', borderBottom: `1px solid ${S.border}` }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <Av p={u} size={36} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: usernameColor(u) }}>{u.username} {clownCount(u.aura) > 0 && '🤡'.repeat(clownCount(u.aura))}</div>
+                    <div style={{ fontSize: 11, color: S.text3 }}>{fmtAura(u.aura)} aura{latestFriendPost ? ` · last post ${timeAgo(latestFriendPost.created_at)}` : ''}</div>
+                  </div>
+                </div>
+                {latestFriendPost && <div style={{ margin: '8px 0 0 46px', padding: '7px 9px', borderRadius: 8, background: S.card2, color: S.text2, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{latestFriendPost.visibility === 'friends' ? '👥 ' : ''}{latestFriendPost.text}</div>}
+                <div style={{ display: 'flex', gap: 7, margin: '9px 0 0 46px', flexWrap: 'wrap' }}>
+                  <button onClick={() => setModalProfile(u)} style={{ padding: '6px 9px', borderRadius: 8, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 11, cursor: 'pointer' }}>View profile</button>
+                  <button onClick={() => { setSquareRecipientId(u.id); setTab('square') }} style={{ padding: '6px 9px', borderRadius: 8, border: `1px solid ${S.blue}`, background: S.blueDim, color: S.blue, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>✉ Deliver letter</button>
                 </div>
               </div>
             })}
           </Card>
         </>}
 
-        {tab === 'bank' && <>
+        {tab === 'leaderboard' && lbTab === 'bank' && <>
           <Card style={{ padding: 24, marginBottom: 10, textAlign: 'center' }}>
             <div style={{ fontSize: 11, color: S.text3, textTransform: 'uppercase', letterSpacing: 2, marginBottom: 8 }}>Weekly Prize Pool</div>
             <div style={{ fontFamily: 'monospace', fontSize: 48, fontWeight: 700, color: S.blue, margin: '4px 0' }}>{taxBucket.toFixed(1)}</div>
@@ -1443,7 +1511,7 @@ export default function Home() {
           })}
         </>}
 
-        {tab === 'help' && <>
+        {tab === 'profile' && showHelp && <>
           {[
             { title: '🔥 What is aura?', body: 'Your score on this site. Post something, people vote on it, your aura goes up or down. Simple.' },
             { title: '🗳️ Voting', body: 'Vote with presets including ±25, or type any whole-number vote from -100 to +100. Negative votes are free. Positive votes of +1 through +5 are free; above that, the cost is 1 aura per 10 vote power rounded up (so +25 costs 3 and +69 costs 7). Large votes of 50 or more still count toward anti-glaze limits.' },
@@ -1550,6 +1618,9 @@ export default function Home() {
                 </button>
                 <button onClick={() => { setShowLedger(!showLedger); if (!showLedger) loadLedger() }} style={{ padding: '8px 18px', borderRadius: 10, fontSize: 13, fontWeight: 600, border: `1px solid ${S.border2}`, background: showLedger ? S.blue : 'transparent', color: showLedger ? '#fff' : S.text2, cursor: 'pointer' }}>
                 📒 {showLedger ? 'Hide Ledger' : 'View Ledger'}
+                </button>
+                <button onClick={() => setShowHelp(v => !v)} style={{ padding: '8px 18px', borderRadius: 10, fontSize: 13, fontWeight: 600, border: `1px solid ${S.border2}`, background: showHelp ? S.blueDim : 'transparent', color: showHelp ? S.blue : S.text2, cursor: 'pointer' }}>
+                  ❓ {showHelp ? 'Hide Help' : 'Help'}
                 </button>
               </div>
             </div>

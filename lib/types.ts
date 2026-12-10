@@ -34,6 +34,7 @@ export type Post = {
   callout_sentiment: 'good' | 'bad' | null
   callout_penalty: number
   edit_count: number
+  visibility: 'public' | 'friends'
   profiles?: Profile
 }
 
