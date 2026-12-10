@@ -133,6 +133,14 @@ function ClownFace() {
 }
 
 function TownBackdrop() {
+  const now = new Date()
+  const showChristmasDecor = now.getMonth() === 11 && now.getDate() <= 26
+  const christmasLights = [
+    '#ef4444', '#22c55e', '#facc15', '#3b82f6', '#f472b6',
+    '#ef4444', '#22c55e', '#facc15', '#3b82f6', '#f472b6',
+    '#ef4444', '#22c55e', '#facc15', '#3b82f6', '#f472b6',
+    '#ef4444', '#22c55e', '#facc15', '#3b82f6', '#f472b6',
+  ]
   const buildings = [
     { left: '4%', width: '19%', height: 88, body: '#d99a6c', roof: '#71453c', label: 'Aura Café', awning: '#f3d2a1' },
     { left: '25%', width: '18%', height: 102, body: '#b7c9d8', roof: '#51667a', label: 'Post Office', awning: '#e6eef5' },
@@ -141,8 +149,37 @@ function TownBackdrop() {
   ]
   return (
     <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 0 }}>
+      <style>{`
+        @keyframes auraChristmasTwinkle227 {
+          0%,100% { opacity:.58; filter:brightness(.9); }
+          50% { opacity:1; filter:brightness(1.45); }
+        }
+        @keyframes auraChristmasStar227 {
+          0%,100% { transform:translateX(-50%) scale(1); filter:drop-shadow(0 0 5px rgba(250,204,21,.7)); }
+          50% { transform:translateX(-50%) scale(1.08); filter:drop-shadow(0 0 10px rgba(250,204,21,1)); }
+        }
+      `}</style>
       <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(#b9d9ef 0 31%,#d8e6cd 31% 34%,#85a56c 34% 47%,#b9b09a 47% 100%)' }} />
       <div style={{ position: 'absolute', width: 70, height: 70, borderRadius: '50%', right: '9%', top: 24, background: 'rgba(255,235,153,.72)', boxShadow: '0 0 35px rgba(255,226,123,.5)' }} />
+      {showChristmasDecor && <>
+        <div style={{ position: 'absolute', left: '2%', right: '2%', top: 18, height: 34, zIndex: 9 }}>
+          <svg viewBox="0 0 1000 70" preserveAspectRatio="none" width="100%" height="100%" style={{ overflow: 'visible' }}>
+            <path d="M0 12 Q250 62 500 22 Q750 62 1000 12" fill="none" stroke="#263b2b" strokeWidth="5" strokeLinecap="round" />
+          </svg>
+          {christmasLights.map((color, i) => {
+            const x = 2 + i * (96 / Math.max(1, christmasLights.length - 1))
+            const wave = Math.sin((i / Math.max(1, christmasLights.length - 1)) * Math.PI * 4)
+            const y = 12 + (wave + 1) * 8
+            return <span key={i} style={{
+              position: 'absolute', left: `${x}%`, top: y, width: 9, height: 13,
+              transform: 'translateX(-50%)', borderRadius: '50% 50% 45% 45%',
+              background: color, border: '1px solid rgba(255,255,255,.55)',
+              boxShadow: `0 0 8px 2px ${color}`,
+              animation: `auraChristmasTwinkle227 ${1.2 + (i % 4) * .22}s ease-in-out ${(i % 5) * .14}s infinite`,
+            }} />
+          })}
+        </div>
+      </>}
       {buildings.map((b, i) => (
         <div key={b.label} style={{ position: 'absolute', left: b.left, bottom: '65%', width: b.width, height: b.height, background: b.body, border: '2px solid rgba(70,55,45,.35)', borderRadius: '8px 8px 2px 2px', boxShadow: '0 6px 8px rgba(0,0,0,.16)', zIndex: 2 }}>
           <div style={{ position: 'absolute', left: -5, right: -5, top: -17, height: 24, background: b.roof, clipPath: i % 2 ? 'polygon(0 35%,50% 0,100% 35%,94% 100%,6% 100%)' : 'polygon(0 45%,100% 20%,94% 100%,6% 100%)', borderRadius: 4 }} />
@@ -165,6 +202,30 @@ function TownBackdrop() {
         <div style={{ width: 9, height: 29, background: '#6b5038', margin: '17px auto 0', borderRadius: 4 }} />
         <div style={{ position: 'absolute', top: 0, left: 0, width: 34, height: 29, borderRadius: '50%', background: i ? '#56864a' : '#4f8147', boxShadow: 'inset -5px -5px 0 rgba(0,0,0,.08)' }} />
       </div>)}
+      {showChristmasDecor && <div style={{ position: 'absolute', left: '7.5%', bottom: '10%', width: 104, height: 148, zIndex: 5, filter: 'drop-shadow(0 7px 5px rgba(0,0,0,.22))' }}>
+        <div style={{ position: 'absolute', left: '50%', bottom: 0, width: 18, height: 28, transform: 'translateX(-50%)', background: '#70492f', borderRadius: 3 }} />
+        <div style={{ position: 'absolute', left: '50%', bottom: 18, width: 100, height: 58, transform: 'translateX(-50%)', background: '#1f7435', clipPath: 'polygon(50% 0,0 100%,100% 100%)' }} />
+        <div style={{ position: 'absolute', left: '50%', bottom: 48, width: 82, height: 53, transform: 'translateX(-50%)', background: '#278640', clipPath: 'polygon(50% 0,0 100%,100% 100%)' }} />
+        <div style={{ position: 'absolute', left: '50%', bottom: 76, width: 62, height: 46, transform: 'translateX(-50%)', background: '#32964b', clipPath: 'polygon(50% 0,0 100%,100% 100%)' }} />
+        <div style={{ position: 'absolute', left: '50%', bottom: 116, transform: 'translateX(-50%)', color: '#facc15', fontSize: 24, lineHeight: 1, animation: 'auraChristmasStar227 1.8s ease-in-out infinite' }}>★</div>
+        {[
+          [31,40,'#ef4444'],[66,38,'#3b82f6'],[48,55,'#facc15'],[27,66,'#f472b6'],
+          [69,68,'#22c55e'],[47,79,'#ef4444'],[37,91,'#3b82f6'],[60,94,'#facc15'],
+        ].map(([left,bottom,color], i) => <span key={i} style={{
+          position: 'absolute', left: `${left}%`, bottom, width: 9, height: 9,
+          borderRadius: '50%', background: color, border: '1px solid rgba(255,255,255,.65)',
+          boxShadow: `0 0 7px ${color}`,
+          animation: `auraChristmasTwinkle227 ${1.1 + (i % 3) * .25}s ease-in-out ${i * .12}s infinite`,
+        }} />)}
+        <div style={{ position: 'absolute', left: 15, right: 15, bottom: 31, height: 42, borderRadius: '50%', borderTop: '3px solid #f4d35e', transform: 'rotate(6deg)' }} />
+        <div style={{ position: 'absolute', left: 22, right: 19, bottom: 58, height: 34, borderRadius: '50%', borderTop: '3px solid #f4d35e', transform: 'rotate(-7deg)' }} />
+        <div style={{ position: 'absolute', left: 7, bottom: 1, width: 26, height: 20, background: '#c2413a', borderRadius: 3, border: '2px solid #8d2f2a' }}>
+          <span style={{ position: 'absolute', left: '45%', top: 0, bottom: 0, width: 4, background: '#f4d35e' }} />
+        </div>
+        <div style={{ position: 'absolute', right: 8, bottom: 3, width: 29, height: 22, background: '#3b82f6', borderRadius: 3, border: '2px solid #2457a5' }}>
+          <span style={{ position: 'absolute', left: 0, right: 0, top: '42%', height: 4, background: '#f4d35e' }} />
+        </div>
+      </div>}
     </div>
   )
 }
