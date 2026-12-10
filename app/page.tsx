@@ -261,6 +261,7 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
             {isJester(owner, profiles) && <span title="Jester — lowest Aura" style={{ fontSize: 14 }}>🃏</span>}
             {cc > 0 && <span style={{ fontSize: 13 }}>{'🤡'.repeat(cc)}</span>}
             {owner.streak >= 3 && <span style={{ fontSize: 12, color: S.fire }}>🔥{owner.streak}</span>}
+            {post.visibility === 'friends' && <span title="Only accepted friends can see this" style={{ fontSize: 9, fontWeight: 700, color: '#a7c7ff', background: S.blueDim, border: `1px solid ${S.blue}55`, padding: '2px 6px', borderRadius: 20 }}>👥 friends</span>}
             <span style={{ fontSize: 11, color: S.text3, marginLeft: 'auto' }}>{timeAgo(post.created_at)}</span>
           </div>
           {editingPost ? (
@@ -634,6 +635,19 @@ export default function Home() {
       if (realtimeReloadTimer.current) clearTimeout(realtimeReloadTimer.current)
       supabase.removeChannel(channel)
     }
+  }, [profile?.id])
+
+  useEffect(() => {
+    if (!profile?.id) return
+    const loadUnreadLetters = async () => {
+      const { count, error } = await supabase.from('aura_letters').select('id', { count: 'exact', head: true }).eq('recipient_id', profile.id).is('opened_at', null)
+      if (!error) setUnreadLetters(count || 0)
+    }
+    loadUnreadLetters()
+    const letterChannel = supabase.channel(`aura-letter-badge-${profile.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'aura_letters' }, loadUnreadLetters)
+      .subscribe()
+    return () => { supabase.removeChannel(letterChannel) }
   }, [profile?.id])
 
   const notify = (msg: string, type = 'neutral') => {
@@ -1319,6 +1333,17 @@ export default function Home() {
           )}
         </>}
 
+        {tab === 'square' && <AuraSquare
+          profile={profile}
+          profiles={profiles}
+          friendships={friendships}
+          initialRecipientId={squareRecipientId}
+          onRecipientHandled={() => setSquareRecipientId(null)}
+          onUnreadChange={setUnreadLetters}
+          onOpenProfile={setModalProfile}
+          notify={notify}
+        />}
+
         {tab === 'leaderboard' && <>
           <div style={{ display: 'flex', gap: 7, marginBottom: 14, alignItems: 'center', flexWrap: 'wrap' }}>
             {['people', 'posts'].map(t => (
@@ -1371,6 +1396,14 @@ export default function Home() {
         </>}
 
         {tab === 'friends' && <>
+          <Card style={{ padding: 16, marginBottom: 10, background: '#121923', borderColor: '#284367' }}>
+            <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 5 }}>Friends do more in BIG UPDATE227</div>
+            <div style={{ color: S.text2, fontSize: 12, lineHeight: 1.5, marginBottom: 11 }}>Friends can see friends-only posts and exchange private letters through Aura Square.</div>
+            <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+              <button onClick={() => { setFilter('friends'); setVisibleFeedPosts(40); setTab('feed') }} style={{ padding: '7px 11px', borderRadius: 9, border: `1px solid ${S.blue}`, background: S.blueDim, color: S.blue, fontWeight: 700, cursor: 'pointer' }}>👥 Friends feed</button>
+              <button onClick={() => setTab('square')} style={{ padding: '7px 11px', borderRadius: 9, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontWeight: 700, cursor: 'pointer' }}>Go to Aura Square</button>
+            </div>
+          </Card>
           <Card style={{ padding: 18, marginBottom: 10 }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: S.text3, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 12 }}>Friend requests</div>
             {friendships.filter(f => f.status === 'pending' && f.addressee_id === profile.id).length === 0 && <p style={{ fontSize: 13, color: S.text3 }}>No pending requests.</p>}
@@ -1392,11 +1425,19 @@ export default function Home() {
               const friendId = f.requester_id === profile.id ? f.addressee_id : f.requester_id
               const u = profiles.find(p => p.id === friendId)
               if (!u) return null
-              return <div key={f.id} onClick={() => setModalProfile(u)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: `1px solid ${S.border}`, cursor: 'pointer' }}>
-                <Av p={u} size={36} />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: usernameColor(u) }}>{u.username} {clownCount(u.aura) > 0 && '🤡'.repeat(clownCount(u.aura))}</div>
-                  <div style={{ fontSize: 11, color: S.text3 }}>{fmtAura(u.aura)} aura</div>
+              const latestFriendPost = posts.find(p => p.user_id === friendId)
+              return <div key={f.id} style={{ padding: '11px 0', borderBottom: `1px solid ${S.border}` }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <Av p={u} size={36} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: usernameColor(u) }}>{u.username} {clownCount(u.aura) > 0 && '🤡'.repeat(clownCount(u.aura))}</div>
+                    <div style={{ fontSize: 11, color: S.text3 }}>{fmtAura(u.aura)} aura{latestFriendPost ? ` · last post ${timeAgo(latestFriendPost.created_at)}` : ''}</div>
+                  </div>
+                </div>
+                {latestFriendPost && <div style={{ margin: '8px 0 0 46px', padding: '7px 9px', borderRadius: 8, background: S.card2, color: S.text2, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{latestFriendPost.visibility === 'friends' ? '👥 ' : ''}{latestFriendPost.text}</div>}
+                <div style={{ display: 'flex', gap: 7, margin: '9px 0 0 46px', flexWrap: 'wrap' }}>
+                  <button onClick={() => setModalProfile(u)} style={{ padding: '6px 9px', borderRadius: 8, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 11, cursor: 'pointer' }}>View profile</button>
+                  <button onClick={() => { setSquareRecipientId(u.id); setTab('square') }} style={{ padding: '6px 9px', borderRadius: 8, border: `1px solid ${S.blue}`, background: S.blueDim, color: S.blue, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>✉ Deliver letter</button>
                 </div>
               </div>
             })}
