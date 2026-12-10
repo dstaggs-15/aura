@@ -459,6 +459,120 @@ begin
 end
 $$;
 
+
+-- Keep a post's audience fixed after publishing. This prevents a post with
+-- existing public-only targets from being converted into a private post later.
+create or replace function public.enforce_post_visibility_integrity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+begin
+  if tg_op = 'UPDATE' and new.visibility is distinct from old.visibility then
+    raise exception 'post visibility cannot be changed after publishing';
+  end if;
+
+  if new.visibility = 'friends'
+     and new.callout_target_id is not null
+     and new.callout_target_id <> new.user_id
+     and not exists (
+       select 1 from public.friendships f
+       where f.status = 'accepted'
+         and (
+           (f.requester_id = new.user_id and f.addressee_id = new.callout_target_id)
+           or
+           (f.addressee_id = new.user_id and f.requester_id = new.callout_target_id)
+         )
+     ) then
+    raise exception 'friends-only posts may only call out friends';
+  end if;
+
+  return new;
+end;
+$;
+
+drop trigger if exists enforce_post_visibility_integrity on public.posts;
+create trigger enforce_post_visibility_integrity
+before insert or update on public.posts
+for each row execute function public.enforce_post_visibility_integrity();
+
+create or replace function public.enforce_private_post_tag_friend()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+declare
+  v_author uuid;
+  v_visibility text;
+begin
+  select p.user_id, p.visibility
+    into v_author, v_visibility
+  from public.posts p
+  where p.id = new.post_id;
+
+  if v_visibility = 'friends'
+     and new.tagged_user_id <> v_author
+     and not exists (
+       select 1 from public.friendships f
+       where f.status = 'accepted'
+         and (
+           (f.requester_id = v_author and f.addressee_id = new.tagged_user_id)
+           or
+           (f.addressee_id = v_author and f.requester_id = new.tagged_user_id)
+         )
+     ) then
+    raise exception 'friends-only posts may only tag friends';
+  end if;
+
+  return new;
+end;
+$;
+
+drop trigger if exists enforce_private_post_tag_friend on public.post_tags;
+create trigger enforce_private_post_tag_friend
+before insert or update on public.post_tags
+for each row execute function public.enforce_private_post_tag_friend();
+
+create or replace function public.enforce_private_post_callout_friend()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+declare
+  v_author uuid;
+  v_visibility text;
+begin
+  select p.user_id, p.visibility
+    into v_author, v_visibility
+  from public.posts p
+  where p.id = new.post_id;
+
+  if v_visibility = 'friends'
+     and new.user_id <> v_author
+     and not exists (
+       select 1 from public.friendships f
+       where f.status = 'accepted'
+         and (
+           (f.requester_id = v_author and f.addressee_id = new.user_id)
+           or
+           (f.addressee_id = v_author and f.requester_id = new.user_id)
+         )
+     ) then
+    raise exception 'friends-only posts may only call out friends';
+  end if;
+
+  return new;
+end;
+$;
+
+drop trigger if exists enforce_private_post_callout_friend on public.post_callout_targets;
+create trigger enforce_private_post_callout_friend
+before insert or update on public.post_callout_targets
+for each row execute function public.enforce_private_post_callout_friend();
+
 comment on column public.posts.visibility is
   'BIG UPDATE227: public or accepted-friends-only visibility.';
 
