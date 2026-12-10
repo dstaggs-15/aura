@@ -204,6 +204,7 @@ declare
   v_uid uuid := auth.uid();
   v_now timestamp := timezone('America/Chicago', now());
   v_year integer := extract(year from timezone('America/Chicago', now()))::integer;
+  v_season_visible boolean;
   v_can_gift boolean;
   v_can_open boolean;
   v_received jsonb;
@@ -212,6 +213,10 @@ begin
   if v_uid is null or not public.is_aura_member() then
     raise exception 'not authorized';
   end if;
+
+  v_season_visible :=
+    extract(month from v_now)::integer = 12
+    and extract(day from v_now)::integer between 1 and 26;
 
   v_can_gift :=
     extract(month from v_now)::integer = 12
@@ -258,6 +263,7 @@ begin
 
   return jsonb_build_object(
     'season_year', v_year,
+    'season_visible', v_season_visible,
     'can_gift', v_can_gift,
     'can_open', v_can_open,
     'received', v_received,
