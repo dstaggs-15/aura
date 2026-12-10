@@ -63,6 +63,20 @@ const storyTimeLeft = (expiresAt: string, now = Date.now()) => {
   const minutes = Math.max(0, Math.ceil((ms % 3600000) / 60000))
   return hours > 0 ? `${hours}h ${minutes}m left` : `${minutes}m left`
 }
+const smoothStrokePath = (points: Point[]) => {
+  if (!points?.length) return ''
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y} l .01 0`
+  let d = `M ${points[0].x} ${points[0].y}`
+  for (let i = 1; i < points.length - 1; i++) {
+    const p = points[i], next = points[i + 1]
+    const midX = (p.x + next.x) / 2
+    const midY = (p.y + next.y) / 2
+    d += ` Q ${p.x} ${p.y} ${midX} ${midY}`
+  }
+  const last = points[points.length - 1]
+  d += ` L ${last.x} ${last.y}`
+  return d
+}
 const hashValue = (id: string) => {
   let h = 2166136261
   for (let i = 0; i < id.length; i++) {
@@ -165,7 +179,7 @@ function AuraBody({ drawing = [], size = 64, clown = false }: { drawing?: Stroke
       <line x1="43" y1="88" x2="38" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" />
       <line x1="57" y1="88" x2="62" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" />
       {drawing.map((s, i) => (
-        <polyline key={i} points={(s.points || []).map(p => `${p.x},${p.y}`).join(' ')}
+        <path key={i} d={smoothStrokePath(s.points || [])}
           fill="none" stroke={s.color || '#fff'} strokeWidth={s.width || 4}
           strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
       ))}
@@ -221,6 +235,10 @@ export default function AuraSquare({
   const squareRef = useRef<HTMLDivElement>(null)
   const drawRef = useRef<SVGSVGElement>(null)
   const drawingRef = useRef(false)
+  const activeDrawPointerRef = useRef<number | null>(null)
+  const activeStrokeRef = useRef<Stroke | null>(null)
+  const activePathRef = useRef<SVGPathElement>(null)
+  const activeStrokeBudgetRef = useRef(0)
   const letterRef = useRef<HTMLTextAreaElement>(null)
   const roomRef = useRef<any>(null)
   const wanderCursorRef = useRef(0)
@@ -413,28 +431,92 @@ export default function AuraSquare({
     setMode('customize')
   }
 
-  const drawPoint = (e: ReactPointerEvent<SVGSVGElement>): Point | null => {
+  const drawPointFromClient = (clientX: number, clientY: number): Point | null => {
     const svg = drawRef.current
     if (!svg) return null
     const r = svg.getBoundingClientRect()
-    return { x: clamp((e.clientX - r.left) / r.width * 100, 0, 100), y: clamp((e.clientY - r.top) / r.height * 140, 0, 140) }
+    if (!r.width || !r.height) return null
+    return {
+      x: clamp((clientX - r.left) / r.width * 100, 0, 100),
+      y: clamp((clientY - r.top) / r.height * 140, 0, 140),
+    }
   }
+
+  const paintActiveStroke = () => {
+    const stroke = activeStrokeRef.current
+    const path = activePathRef.current
+    if (!stroke || !path) return
+    path.setAttribute('d', smoothStrokePath(stroke.points))
+    path.setAttribute('stroke', stroke.color)
+    path.setAttribute('stroke-width', String(stroke.width))
+  }
+
+  const finishStroke = (e?: ReactPointerEvent<SVGSVGElement>) => {
+    if (e && activeDrawPointerRef.current !== null && e.pointerId !== activeDrawPointerRef.current) return
+
+    const completed = activeStrokeRef.current
+    activeStrokeRef.current = null
+    drawingRef.current = false
+    activeDrawPointerRef.current = null
+    activeStrokeBudgetRef.current = 0
+
+    if (activePathRef.current) activePathRef.current.setAttribute('d', '')
+    if (completed?.points.length) setDrawing(old => [...old, completed])
+  }
+
   const startStroke = (e: ReactPointerEvent<SVGSVGElement>) => {
-    const p = drawPoint(e); if (!p) return
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if (drawingRef.current) return
+    e.preventDefault()
+
+    if (drawing.length >= 80) {
+      notify('Use Undo or Clear before adding more strokes', 'neg')
+      return
+    }
+
+    const usedPoints = drawing.reduce((n, s) => n + s.points.length, 0)
+    const remainingPoints = 3600 - usedPoints
+    if (remainingPoints <= 0) {
+      notify('This drawing is full — use Undo or Clear to keep editing', 'neg')
+      return
+    }
+
+    const p = drawPointFromClient(e.clientX, e.clientY)
+    if (!p) return
+
     drawingRef.current = true
-    e.currentTarget.setPointerCapture(e.pointerId)
-    setDrawing(old => old.length >= 55 ? old : [...old, { color: brushColor, width: brushWidth, points: [p] }])
+    activeDrawPointerRef.current = e.pointerId
+    activeStrokeBudgetRef.current = remainingPoints
+    activeStrokeRef.current = { color: brushColor, width: brushWidth, points: [p] }
+
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
+    paintActiveStroke()
   }
+
   const extendStroke = (e: ReactPointerEvent<SVGSVGElement>) => {
-    if (!drawingRef.current) return
-    const p = drawPoint(e); if (!p) return
-    setDrawing(old => {
-      if (!old.length || old.reduce((n, s) => n + s.points.length, 0) >= 1800) return old
-      const next = [...old], last = next[next.length - 1], prev = last.points[last.points.length - 1]
-      if (prev && Math.hypot(prev.x - p.x, prev.y - p.y) < 1.2) return old
-      next[next.length - 1] = { ...last, points: [...last.points, p] }
-      return next
-    })
+    if (!drawingRef.current || activeDrawPointerRef.current !== e.pointerId) return
+    e.preventDefault()
+
+    const stroke = activeStrokeRef.current
+    if (!stroke || stroke.points.length >= activeStrokeBudgetRef.current) return
+
+    const native = e.nativeEvent
+    const samples = typeof native.getCoalescedEvents === 'function'
+      ? native.getCoalescedEvents()
+      : [native]
+
+    let prev = stroke.points[stroke.points.length - 1]
+    for (const sample of samples) {
+      if (stroke.points.length >= activeStrokeBudgetRef.current) break
+      const p = drawPointFromClient(sample.clientX, sample.clientY)
+      if (!p) continue
+      if (!prev || Math.hypot(prev.x - p.x, prev.y - p.y) >= 0.28) {
+        stroke.points.push(p)
+        prev = p
+      }
+    }
+
+    paintActiveStroke()
   }
 
   const saveCitizen = async () => {
@@ -568,7 +650,10 @@ export default function AuraSquare({
           75%{transform:translateY(-2px) rotate(-.4deg)}
         }
         @keyframes auraTalk227 { 0%,100%{transform:translate(-50%,0)} 50%{transform:translate(-50%,-2px)} }
-        @media(max-width:620px){.aura-custom-grid-227{grid-template-columns:1fr!important}}
+        @media(max-width:620px){
+          .aura-custom-grid-227{grid-template-columns:1fr!important}
+          .aura-draw-canvas-227{width:min(100%,390px)!important}
+        }
       `}</style>
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
@@ -708,24 +793,41 @@ export default function AuraSquare({
       {mode === 'customize' && <div style={{ background: '#161616', border: '1px solid #333', borderRadius: 18, padding: 16 }}>
         <div style={{ fontSize: 18, fontWeight: 800 }}>Customize your Aura</div>
         <div style={{ fontSize: 11, color: '#777', lineHeight: 1.45, margin: '3px 0 13px' }}>Draw clothes, hair, a face, a hat, or anything else directly over the black citizen.</div>
-        <div className="aura-custom-grid-227" style={{ display: 'grid', gridTemplateColumns: 'minmax(190px,260px) 1fr', gap: 16 }}>
+        <div className="aura-custom-grid-227" style={{ display: 'grid', gridTemplateColumns: 'minmax(270px,360px) 1fr', gap: 16 }}>
           <div>
-            <div style={{ borderRadius: 14, background: '#e8e5dc', border: '1px solid #555', padding: 12, display: 'flex', justifyContent: 'center' }}>
-              <svg ref={drawRef} viewBox="0 0 100 140" width="220" height="308" onPointerDown={startStroke} onPointerMove={extendStroke}
-                onPointerUp={() => { drawingRef.current = false }} onPointerCancel={() => { drawingRef.current = false }}
-                style={{ maxWidth: '100%', height: 'auto', touchAction: 'none', cursor: 'crosshair' }}>
+            <div style={{ borderRadius: 14, background: '#e8e5dc', border: '1px solid #555', padding: 10, display: 'flex', justifyContent: 'center' }}>
+              <svg ref={drawRef} className="aura-draw-canvas-227" viewBox="0 0 100 140"
+                onPointerDown={startStroke} onPointerMove={extendStroke}
+                onPointerUp={finishStroke} onPointerCancel={finishStroke} onLostPointerCapture={finishStroke}
+                onContextMenu={e => e.preventDefault()}
+                style={{ width: 'min(100%,340px)', height: 'auto', aspectRatio: '5 / 7', touchAction: 'none', overscrollBehavior: 'contain', userSelect: 'none', WebkitUserSelect: 'none', cursor: 'crosshair', display: 'block' }}>
                 <circle cx="50" cy="20" r="16" fill="#080808" /><rect x="35" y="36" width="30" height="58" rx="14" fill="#080808" />
                 <line x1="35" y1="48" x2="20" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" /><line x1="65" y1="48" x2="80" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" />
                 <line x1="43" y1="88" x2="38" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" /><line x1="57" y1="88" x2="62" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" />
-                {drawing.map((s, i) => <polyline key={i} points={s.points.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round" />)}
+                {drawing.map((s, i) => <path key={i} d={smoothStrokePath(s.points)} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round" />)}
+                <path ref={activePathRef} d="" fill="none" stroke={brushColor} strokeWidth={brushWidth} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
                 {Number(profile.aura) < 0 && <ClownFace />}
               </svg>
             </div>
-            <div style={{ display: 'flex', gap: 7, alignItems: 'center', marginTop: 9, flexWrap: 'wrap' }}>
-              <input aria-label="Brush color" type="color" value={brushColor} onChange={e => setBrushColor(e.target.value)} />
-              <input aria-label="Brush size" type="range" min="2" max="12" value={brushWidth} onChange={e => setBrushWidth(Number(e.target.value))} style={{ flex: 1 }} />
-              <button onClick={() => setDrawing(d => d.slice(0, -1))} style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #444', background: 'transparent', color: '#aaa', cursor: 'pointer' }}>Undo</button>
-              <button onClick={() => setDrawing([])} style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #5b2a2a', background: 'transparent', color: '#dc8f8f', cursor: 'pointer' }}>Clear</button>
+            <div style={{ marginTop: 9, padding: 10, borderRadius: 12, background: '#202020', border: '1px solid #333' }}>
+              <div style={{ display: 'flex', gap: 9, alignItems: 'center', flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 10, color: '#aaa', fontWeight: 700 }}>
+                  Color
+                  <input aria-label="Brush color" type="color" value={brushColor} onChange={e => setBrushColor(e.target.value)}
+                    style={{ width: 42, height: 36, padding: 2, borderRadius: 8, border: '1px solid #555', background: '#151515', cursor: 'pointer' }} />
+                </label>
+                <label style={{ flex: 1, minWidth: 145, display: 'flex', alignItems: 'center', gap: 8, fontSize: 10, color: '#aaa', fontWeight: 700 }}>
+                  Brush {brushWidth}
+                  <input aria-label="Brush size" type="range" min="2" max="12" value={brushWidth} onChange={e => setBrushWidth(Number(e.target.value))} style={{ flex: 1, minWidth: 95 }} />
+                </label>
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 9 }}>
+                <button onClick={() => setDrawing(d => d.slice(0, -1))} disabled={!drawing.length}
+                  style={{ flex: 1, minHeight: 38, padding: '7px 10px', borderRadius: 9, border: '1px solid #4a4a4a', background: drawing.length ? '#2a2a2a' : '#1c1c1c', color: drawing.length ? '#ddd' : '#555', fontWeight: 700, cursor: drawing.length ? 'pointer' : 'default' }}>Undo last stroke</button>
+                <button onClick={() => setDrawing([])} disabled={!drawing.length}
+                  style={{ minHeight: 38, padding: '7px 11px', borderRadius: 9, border: '1px solid #5b2a2a', background: drawing.length ? '#281919' : '#1c1717', color: drawing.length ? '#ef9a9a' : '#614747', fontWeight: 700, cursor: drawing.length ? 'pointer' : 'default' }}>Clear</button>
+              </div>
+              <div style={{ marginTop: 8, fontSize: 9, color: '#666', lineHeight: 1.4 }}>Draw with your finger, mouse, or stylus. Strokes are smoothed automatically.</div>
             </div>
           </div>
           <div>
