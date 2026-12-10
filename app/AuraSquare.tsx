@@ -346,4 +346,46 @@ export default function AuraSquare({
 
       {mode === 'customize' && <div style={{ background: '#161616', border: '1px solid #333', borderRadius: 18, padding: 16 }}>
         <div style={{ fontSize: 18, fontWeight: 800 }}>Customize your Aura</div>
-        <div style={{ fontSize: 11, color: '#777', lineHeig
+        <div style={{ fontSize: 11, color: '#777', lineHeight: 1.45, margin: '3px 0 13px' }}>Draw clothes, hair, a face, a hat, or anything else directly over the black citizen.</div>
+        <div className="aura-custom-grid-227" style={{ display: 'grid', gridTemplateColumns: 'minmax(190px,260px) 1fr', gap: 16 }}>
+          <div>
+            <div style={{ borderRadius: 14, background: '#e8e5dc', border: '1px solid #555', padding: 12, display: 'flex', justifyContent: 'center' }}>
+              <svg ref={drawRef} viewBox="0 0 100 140" width="220" height="308" onPointerDown={startStroke} onPointerMove={extendStroke}
+                onPointerUp={() => { drawingRef.current = false }} onPointerCancel={() => { drawingRef.current = false }}
+                style={{ maxWidth: '100%', height: 'auto', touchAction: 'none', cursor: 'crosshair' }}>
+                <circle cx="50" cy="20" r="16" fill="#080808" /><rect x="35" y="36" width="30" height="58" rx="14" fill="#080808" />
+                <line x1="35" y1="48" x2="20" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" /><line x1="65" y1="48" x2="80" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" />
+                <line x1="43" y1="88" x2="38" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" /><line x1="57" y1="88" x2="62" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" />
+                {drawing.map((s, i) => <polyline key={i} points={s.points.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round" />)}
+              </svg>
+            </div>
+            <div style={{ display: 'flex', gap: 7, alignItems: 'center', marginTop: 9, flexWrap: 'wrap' }}>
+              <input aria-label="Brush color" type="color" value={brushColor} onChange={e => setBrushColor(e.target.value)} />
+              <input aria-label="Brush size" type="range" min="2" max="12" value={brushWidth} onChange={e => setBrushWidth(Number(e.target.value))} style={{ flex: 1 }} />
+              <button onClick={() => setDrawing(d => d.slice(0, -1))} style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #444', background: 'transparent', color: '#aaa', cursor: 'pointer' }}>Undo</button>
+              <button onClick={() => setDrawing([])} style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid #5b2a2a', background: 'transparent', color: '#dc8f8f', cursor: 'pointer' }}>Clear</button>
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 800, marginBottom: 3 }}>Things your Aura says</div>
+            <div style={{ fontSize: 10, color: '#777', marginBottom: 8 }}>Five phrases maximum, 100 characters each.</div>
+            {phrases.map((p, i) => <div key={i} style={{ marginBottom: 7 }}>
+              <input value={p} maxLength={100} placeholder={`Phrase ${i + 1}`} onChange={e => setPhrases(old => old.map((x, n) => n === i ? e.target.value : x))}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #3b3b3b', background: '#202020', color: '#eee', fontSize: 16 }} />
+              <div style={{ fontSize: 8, color: '#555', textAlign: 'right' }}>{p.length}/100</div>
+            </div>)}
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <button onClick={saveCitizen} disabled={busy} style={{ flex: 1, padding: '8px 11px', borderRadius: 9, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 800, cursor: 'pointer' }}>{busy ? 'Saving...' : 'Save Aura'}</button>
+              <button onClick={() => setMode('square')} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #444', background: 'transparent', color: '#aaa', cursor: 'pointer' }}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      </div>}
+
+      {mode === 'letters' && <div style={{ background: '#161616', border: '1px solid #333', borderRadius: 18, padding: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}><div style={{ flex: 1 }}><div style={{ fontSize: 18, fontWeight: 800 }}>Aura Post Office</div><div style={{ fontSize: 10, color: '#777' }}>Private letters between friends.</div></div><button onClick={() => setMode('square')} style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid #444', background: 'transparent', color: '#aaa', cursor: 'pointer' }}>Back</button></div>
+        {letters.length === 0 && <div style={{ padding: 28, textAlign: 'center', color: '#666', fontSize: 11 }}>No letters yet. Open a friend in the square to send one.</div>}
+        {letters.map(l => {
+          const incoming = l.recipient_id === profile.id, otherId = incoming ? l.sender_id : l.recipient_id
+          const other = profiles.find(p => p.id === otherId), isUnread = incoming && !l.opened_at
+          return <button key={l.id} onClick={() => viewLetter(l)} style={{ width: '100%', display: 'flex', gap: 9, alignItems: 'center', padding: '10px 8px', border: 0, borderBottom: '
