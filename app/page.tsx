@@ -1343,6 +1343,8 @@ export default function Home() {
           onRecipientHandled={() => setSquareRecipientId(null)}
           onUnreadChange={setUnreadLetters}
           onOpenProfile={setModalProfile}
+          profileVotes={profileVotes}
+          onVote={handleProfileVote}
           notify={notify}
         />}
 
