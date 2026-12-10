@@ -467,7 +467,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 begin
   if tg_op = 'UPDATE' and new.visibility is distinct from old.visibility then
     raise exception 'post visibility cannot be changed after publishing';
@@ -490,7 +490,7 @@ begin
 
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists enforce_post_visibility_integrity on public.posts;
 create trigger enforce_post_visibility_integrity
@@ -502,7 +502,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_author uuid;
   v_visibility text;
@@ -528,7 +528,7 @@ begin
 
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists enforce_private_post_tag_friend on public.post_tags;
 create trigger enforce_private_post_tag_friend
@@ -540,7 +540,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_author uuid;
   v_visibility text;
@@ -566,7 +566,7 @@ begin
 
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists enforce_private_post_callout_friend on public.post_callout_targets;
 create trigger enforce_private_post_callout_friend
