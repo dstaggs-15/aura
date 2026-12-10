@@ -226,4 +226,85 @@ export default function AuraSquare({
 
   const saveCitizen = async () => {
     setBusy(true)
-    const clean = phrases.map(p => p.trim().slic
+    const clean = phrases.map(p => p.trim().slice(0, 100)).filter(Boolean).slice(0, 5)
+    const { error } = await supabase.from('aura_citizens').upsert({
+      user_id: profile.id, drawing, phrases: clean, updated_at: new Date().toISOString(),
+    }, { onConflict: 'user_id' })
+    setBusy(false)
+    if (error) return notify(error.message, 'neg')
+    notify('Your Aura citizen was saved', 'pos')
+    setMode('square')
+    await load()
+  }
+
+  const beginLetter = (id: string, replyId: number | null = null) => {
+    if (!friendIds.has(id)) return notify('Letters can only be sent to friends', 'neg')
+    setComposeTo(id); setReplyTo(replyId); setOpenLetter(null); setMode('square')
+    requestAnimationFrame(() => letterRef.current?.focus())
+  }
+
+  const sendLetter = async () => {
+    if (!composeTo || busy) return
+    const body = letterRef.current?.value.trim() || ''
+    if (!body) return notify('Write something in the letter first', 'neg')
+    if (!friendIds.has(composeTo)) return notify('Letters can only be sent to friends', 'neg')
+    setBusy(true)
+    const { error } = await supabase.from('aura_letters').insert({
+      sender_id: profile.id, recipient_id: composeTo, body: body.slice(0, 2000), reply_to_id: replyTo,
+    })
+    setBusy(false)
+    if (error) return notify(error.message, 'neg')
+    const from = positions[profile.id] || basePosition(profile.id)
+    const to = positions[composeTo] || basePosition(composeTo)
+    setDelivery({ from, to, moving: false })
+    requestAnimationFrame(() => requestAnimationFrame(() => setDelivery(d => d ? { ...d, moving: true } : d)))
+    window.setTimeout(() => setDelivery(null), 1750)
+    if (letterRef.current) letterRef.current.value = ''
+    const who = profiles.find(p => p.id === composeTo)?.username || 'your friend'
+    setComposeTo(null); setReplyTo(null)
+    notify(`Letter sent to ${who}`, 'pos')
+    await load()
+  }
+
+  const viewLetter = async (l: Letter) => {
+    setOpenLetter(l)
+    if (l.recipient_id === profile.id && !l.opened_at) {
+      const opened_at = new Date().toISOString()
+      const { error } = await supabase.from('aura_letters').update({ opened_at }).eq('id', l.id)
+      if (!error) setLetters(old => old.map(x => x.id === l.id ? { ...x, opened_at } : x))
+    }
+  }
+
+  return (
+    <div>
+      <style>{`
+        @keyframes auraHop227 { 0%,100%{transform:translateY(0) rotate(-1deg)} 50%{transform:translateY(-7px) rotate(1deg)} }
+        @keyframes auraTalk227 { 0%,100%{transform:translate(-50%,0)} 50%{transform:translate(-50%,-3px)} }
+        @media(max-width:620px){.aura-custom-grid-227{grid-template-columns:1fr!important}}
+      `}</style>
+
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+        <div style={{ flex: 1, minWidth: 190 }}>
+          <div style={{ fontSize: 20, fontWeight: 800 }}>Aura Square</div>
+          <div style={{ fontSize: 11, color: '#777', marginTop: 2 }}>The town square for the citizens of Aura. Tap the plaza to move your Aura.</div>
+        </div>
+        <button onClick={startCustomize} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #3b82f6', background: mode === 'customize' ? '#1e3a5f' : '#161616', color: '#8ab8ff', fontWeight: 700, cursor: 'pointer' }}>Customize</button>
+        <button onClick={() => setMode(mode === 'letters' ? 'square' : 'letters')} style={{ position: 'relative', padding: '8px 11px', borderRadius: 9, border: '1px solid #444', background: mode === 'letters' ? '#242424' : '#161616', color: '#ddd', fontWeight: 700, cursor: 'pointer' }}>
+          Letters
+          {unread.length > 0 && <span style={{ position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, borderRadius: 99, background: '#ef4444', color: '#fff', border: '2px solid #0d0d0d', fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unread.length}</span>}
+        </button>
+      </div>
+
+      {mode === 'square' && (
+        <div ref={squareRef} onPointerDown={moveMe} style={{
+          position: 'relative', height: 540, overflow: 'hidden', borderRadius: 20, border: '1px solid #3b3b3b',
+          background: 'radial-gradient(circle at 50% 56%,#d8d0b8 0 20%,transparent 21%),linear-gradient(26deg,transparent 47%,#b8b09b 48% 52%,transparent 53%),linear-gradient(-28deg,transparent 47%,#b8b09b 48% 52%,transparent 53%),linear-gradient(#8fa978 0 68%,#72895f 68% 100%)',
+          cursor: 'crosshair', userSelect: 'none',
+        }}>
+          <div style={{ position: 'absolute', left: 12, top: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.72)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{online.size} here now · {profiles.length} citizens</div>
+          {profiles.map((p, i) => {
+            const pos = positions[p.id] || basePosition(p.id)
+            const citizen = citizenMap.get(p.id), t = tier(Number(p.aura))
+            const sayings = citizen?.phrases || [], saying = sayings.length ? sayings[(speechTick + i) % sayings.length] : ''
+            return (
+     
