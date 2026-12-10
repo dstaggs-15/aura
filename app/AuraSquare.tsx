@@ -236,6 +236,9 @@ export default function AuraSquare({
   const drawRef = useRef<SVGSVGElement>(null)
   const drawingRef = useRef(false)
   const activeDrawPointerRef = useRef<number | null>(null)
+  const activeStrokeRef = useRef<Stroke | null>(null)
+  const activePathRef = useRef<SVGPathElement>(null)
+  const activeStrokeBudgetRef = useRef(0)
   const letterRef = useRef<HTMLTextAreaElement>(null)
   const roomRef = useRef<any>(null)
   const wanderCursorRef = useRef(0)
@@ -439,64 +442,81 @@ export default function AuraSquare({
     }
   }
 
+  const paintActiveStroke = () => {
+    const stroke = activeStrokeRef.current
+    const path = activePathRef.current
+    if (!stroke || !path) return
+    path.setAttribute('d', smoothStrokePath(stroke.points))
+    path.setAttribute('stroke', stroke.color)
+    path.setAttribute('stroke-width', String(stroke.width))
+  }
+
   const finishStroke = (e?: ReactPointerEvent<SVGSVGElement>) => {
     if (e && activeDrawPointerRef.current !== null && e.pointerId !== activeDrawPointerRef.current) return
+
+    const completed = activeStrokeRef.current
+    activeStrokeRef.current = null
     drawingRef.current = false
     activeDrawPointerRef.current = null
+    activeStrokeBudgetRef.current = 0
+
+    if (activePathRef.current) activePathRef.current.setAttribute('d', '')
+    if (completed?.points.length) setDrawing(old => [...old, completed])
   }
 
   const startStroke = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
+    if (drawingRef.current) return
     e.preventDefault()
+
+    if (drawing.length >= 80) {
+      notify('Use Undo or Clear before adding more strokes', 'neg')
+      return
+    }
+
+    const usedPoints = drawing.reduce((n, s) => n + s.points.length, 0)
+    const remainingPoints = 3600 - usedPoints
+    if (remainingPoints <= 0) {
+      notify('This drawing is full — use Undo or Clear to keep editing', 'neg')
+      return
+    }
+
     const p = drawPointFromClient(e.clientX, e.clientY)
     if (!p) return
 
     drawingRef.current = true
     activeDrawPointerRef.current = e.pointerId
-    try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
+    activeStrokeBudgetRef.current = remainingPoints
+    activeStrokeRef.current = { color: brushColor, width: brushWidth, points: [p] }
 
-    setDrawing(old => {
-      if (old.length >= 80) return old
-      return [...old, { color: brushColor, width: brushWidth, points: [p] }]
-    })
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
+    paintActiveStroke()
   }
 
   const extendStroke = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (!drawingRef.current || activeDrawPointerRef.current !== e.pointerId) return
     e.preventDefault()
 
+    const stroke = activeStrokeRef.current
+    if (!stroke || stroke.points.length >= activeStrokeBudgetRef.current) return
+
     const native = e.nativeEvent
     const samples = typeof native.getCoalescedEvents === 'function'
       ? native.getCoalescedEvents()
       : [native]
 
-    const incoming = samples
-      .map(sample => drawPointFromClient(sample.clientX, sample.clientY))
-      .filter((p): p is Point => !!p)
-
-    if (!incoming.length) return
-
-    setDrawing(old => {
-      if (!old.length) return old
-      const totalPoints = old.reduce((n, s) => n + s.points.length, 0)
-      if (totalPoints >= 3600) return old
-
-      const next = [...old]
-      const last = next[next.length - 1]
-      const points = [...last.points]
-      let prev = points[points.length - 1]
-
-      for (const p of incoming) {
-        if (points.length + totalPoints >= 3600) break
-        if (!prev || Math.hypot(prev.x - p.x, prev.y - p.y) >= 0.28) {
-          points.push(p)
-          prev = p
-        }
+    let prev = stroke.points[stroke.points.length - 1]
+    for (const sample of samples) {
+      if (stroke.points.length >= activeStrokeBudgetRef.current) break
+      const p = drawPointFromClient(sample.clientX, sample.clientY)
+      if (!p) continue
+      if (!prev || Math.hypot(prev.x - p.x, prev.y - p.y) >= 0.28) {
+        stroke.points.push(p)
+        prev = p
       }
+    }
 
-      next[next.length - 1] = { ...last, points }
-      return next
-    })
+    paintActiveStroke()
   }
 
   const saveCitizen = async () => {
@@ -785,6 +805,7 @@ export default function AuraSquare({
                 <line x1="35" y1="48" x2="20" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" /><line x1="65" y1="48" x2="80" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" />
                 <line x1="43" y1="88" x2="38" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" /><line x1="57" y1="88" x2="62" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" />
                 {drawing.map((s, i) => <path key={i} d={smoothStrokePath(s.points)} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round" />)}
+                <path ref={activePathRef} d="" fill="none" stroke={brushColor} strokeWidth={brushWidth} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
                 {Number(profile.aura) < 0 && <ClownFace />}
               </svg>
             </div>
