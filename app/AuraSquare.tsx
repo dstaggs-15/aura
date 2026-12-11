@@ -4,10 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { supabase } from '@/lib/supabase'
 import type { Friendship, Profile } from '@/lib/types'
+import AuraTownFeatures, { type TownPanel } from './AuraTownFeatures'
 
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
-type Citizen = { user_id: string; drawing: Stroke[]; phrases: string[]; updated_at: string }
+type Citizen = { user_id: string; drawing: Stroke[]; phrases: string[]; cosmetics?: Record<string, string | null>; updated_at: string }
+type FriendStreak = { friend_low: string; friend_high: string; streak_count: number; best_streak: number; last_interaction_date: string | null }
 type SquareStory = {
   id: number
   user_id: string
@@ -336,6 +338,8 @@ export default function AuraSquare({
   const [giftAmount, setGiftAmount] = useState('')
   const [giftBusy, setGiftBusy] = useState(false)
   const [openedGift, setOpenedGift] = useState<{ amount: number; sender_username: string } | null>(null)
+  const [townPanel, setTownPanel] = useState<TownPanel>(null)
+  const [friendStreaks, setFriendStreaks] = useState<FriendStreak[]>([])
 
   const squareRef = useRef<HTMLDivElement>(null)
   const drawRef = useRef<SVGSVGElement>(null)
@@ -348,6 +352,14 @@ export default function AuraSquare({
   const roomRef = useRef<any>(null)
   const wanderCursorRef = useRef(0)
   const storyInputRef = useRef<HTMLInputElement>(null)
+  const joystickBaseRef = useRef<HTMLDivElement>(null)
+  const joystickKnobRef = useRef<HTMLDivElement>(null)
+  const joystickPointerRef = useRef<number | null>(null)
+  const joystickVectorRef = useRef<Point>({ x: 0, y: 0 })
+  const joystickFrameRef = useRef<number | null>(null)
+  const joystickLastFrameRef = useRef(0)
+  const joystickLastBroadcastRef = useRef(0)
+  const positionsRef = useRef<Record<string, Point>>({})
 
   const friendIds = useMemo(() => {
     const ids = new Set<string>()
@@ -359,6 +371,14 @@ export default function AuraSquare({
   }, [friendships, profile.id])
 
   const citizenMap = useMemo(() => new Map(citizens.map(c => [c.user_id, c])), [citizens])
+  const squareProfiles = useMemo(() => profiles.filter(p => citizenMap.has(p.id)), [profiles, citizenMap])
+  const hasCitizen = citizenMap.has(profile.id)
+  const squareOnlineCount = Array.from(online).filter(id => citizenMap.has(id)).length
+  const friendStreakById = useMemo(() => {
+    const map = new Map<string, FriendStreak>()
+    friendStreaks.forEach(s => map.set(s.friend_low === profile.id ? s.friend_high : s.friend_low, s))
+    return map
+  }, [friendStreaks, profile.id])
   const activeStories = useMemo(() => stories.filter(s => new Date(s.expires_at).getTime() > storyNow), [stories, storyNow])
   const storyMap = useMemo(() => {
     const map = new Map<string, SquareStory>()
@@ -371,6 +391,7 @@ export default function AuraSquare({
   const myStory = storyMap.get(profile.id) || null
   const unread = letters.filter(l => l.recipient_id === profile.id && !l.opened_at)
   const selected = profiles.find(p => p.id === selectedId) || null
+  const selectedStreak = selected ? friendStreakById.get(selected.id) || null : null
   const openStoryOwner = openStory ? profiles.find(p => p.id === openStory.user_id) || null : null
   const unopenedChristmasGifts = giftState?.received.filter(g => !g.opened_at) || []
   const christmasGiftCount = unopenedChristmasGifts.length
@@ -389,18 +410,21 @@ export default function AuraSquare({
   }
 
   const load = async () => {
-    const [cs, ls, ss] = await Promise.all([
+    const [cs, ls, ss, fs] = await Promise.all([
       supabase.from('aura_citizens').select('*').order('updated_at', { ascending: false }),
       supabase.from('aura_letters').select('id,sender_id,recipient_id,body,reply_to_id,opened_at,created_at')
         .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`).order('created_at', { ascending: false }).limit(120),
       supabase.from('square_stories').select('id,user_id,image_path,caption,aura,created_at,expires_at')
         .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(200),
+      supabase.from('friend_streaks').select('friend_low,friend_high,streak_count,best_streak,last_interaction_date'),
     ])
     if (cs.error) console.warn('Aura Square citizens:', cs.error.message)
     if (ls.error) console.warn('Aura Square letters:', ls.error.message)
     if (ss.error) console.warn('Aura Square stories:', ss.error.message)
+    if (fs.error) console.warn('Aura friend streaks:', fs.error.message)
     if (cs.data) setCitizens(cs.data as Citizen[])
     if (ls.data) setLetters(ls.data as Letter[])
+    if (fs.data) setFriendStreaks(fs.data as FriendStreak[])
 
     const rows = (ss.data || []) as SquareStory[]
     setStories(rows)
@@ -438,6 +462,7 @@ export default function AuraSquare({
   }, [profile.id])
 
   useEffect(() => { onUnreadChange?.(unread.length) }, [unread.length, onUnreadChange])
+  useEffect(() => { positionsRef.current = positions }, [positions])
 
   useEffect(() => {
     loadChristmasGifts()
