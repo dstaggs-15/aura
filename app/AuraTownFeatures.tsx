@@ -22,6 +22,9 @@ type QuestState = {
   week_start: string
   daily: Quest[]
   weekly: Quest[]
+  weekly_all_complete: boolean
+  weekly_bonus_claimed: boolean
+  weekly_bonus_reward: number
 }
 
 type ShopItem = {
@@ -56,7 +59,6 @@ type CitizenLite = {
 } | null
 
 const SHOP: ShopItem[] = [
-  { key: 'hat_beanie', name: 'Beanie', category: 'hat', price: 25, description: 'A simple hat for your Aura.', icon: '🧢' },
   { key: 'bubble_blue', name: 'Blue Speech Bubble', category: 'bubble', price: 40, description: 'Changes your Square speech bubble.', icon: '💬' },
   { key: 'trail_sparkle', name: 'Sparkle Trail', category: 'trail', price: 75, description: 'Leaves sparkles behind your Aura.', icon: '✨' },
   { key: 'nameplate_gold', name: 'Gold Nameplate', category: 'nameplate', price: 120, description: 'A gold username plate in the Square.', icon: '🏷️' },
@@ -151,7 +153,9 @@ export default function AuraTownFeatures({
     const { data, error } = await supabase.rpc('claim_aura_quest', { p_quest_key: quest.key })
     setBusy(null)
     if (error) return notify(error.message, 'neg')
-    notify(`Quest complete: +${Number((data as any)?.reward || quest.reward)} Aura`, 'pos')
+    const reward = Number((data as any)?.reward || quest.reward)
+    const bonus = Number((data as any)?.bonus_reward || 0)
+    notify(bonus > 0 ? `Quest complete: +${reward} Aura and +${bonus} weekly 2× bonus` : `Quest complete: +${reward} Aura`, 'pos')
     await loadQuests()
   }
 
@@ -279,6 +283,17 @@ export default function AuraTownFeatures({
             {([['Daily', questState.daily], ['Weekly', questState.weekly]] as [string, Quest[]][]).map(([label, quests]) => (
               <div key={label} style={{ marginBottom: 15 }}>
                 <div style={{ fontSize: 11, fontWeight: 900, color: '#888', textTransform: 'uppercase', letterSpacing: .8, marginBottom: 7 }}>{label}</div>
+                {label === 'Weekly' && <div style={{ marginBottom: 8, padding: 10, borderRadius: 11, background: questState.weekly_all_complete ? '#1d3822' : '#1d2330', border: `1px solid ${questState.weekly_all_complete ? '#477851' : '#3d4d68'}` }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 11, fontWeight: 900, color: questState.weekly_all_complete ? '#8dd398' : '#9eb9de' }}>2× WEEKLY BONUS</div>
+                      <div style={{ fontSize: 9, color: '#7d8a84', marginTop: 2 }}>Finish all 3 weekly goals and the 9 Aura from the set is doubled to 18 total.</div>
+                    </div>
+                    <div style={{ fontSize: 11, fontWeight: 900, color: questState.weekly_all_complete ? '#8dd398' : '#67758c' }}>{questState.weekly_all_complete ? 'UNLOCKED' : `${questState.weekly.filter(q => q.completed).length}/3`}</div>
+                  </div>
+                  {questState.weekly_all_complete && !questState.weekly_bonus_claimed && <button onClick={() => claimQuest({ key: 'weekly_all3_bonus', title: '2× weekly bonus', description: '', reward: questState.weekly_bonus_reward, progress: 1, target: 1, completed: true, claimed: false })} disabled={!!busy} style={{ width: '100%', marginTop: 8, padding: '7px 9px', borderRadius: 8, border: 0, background: '#3c6e47', color: '#fff', fontWeight: 900, cursor: 'pointer' }}>Claim +{questState.weekly_bonus_reward} Aura bonus</button>}
+                  {questState.weekly_bonus_claimed && <div style={{ marginTop: 7, color: '#75b881', fontSize: 9, fontWeight: 800 }}>2× bonus claimed for this week</div>}
+                </div>}
                 {quests.map(q => {
                   const pct = Math.min(100, (q.progress / Math.max(1, q.target)) * 100)
                   return <div key={q.key} style={{ padding: 11, borderRadius: 12, background: '#1b1b1b', border: `1px solid ${q.claimed ? '#31563a' : q.completed ? '#6f612c' : '#303030'}`, marginBottom: 7 }}>
