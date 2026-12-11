@@ -948,6 +948,9 @@ export default function AuraSquare({
           75%{transform:translateY(-2px) rotate(-.4deg)}
         }
         @keyframes auraTalk227 { 0%,100%{transform:translate(-50%,0)} 50%{transform:translate(-50%,-2px)} }
+        @keyframes auraFloat228 { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-9px)} }
+        @keyframes auraSparkle228 { 0%,100%{opacity:.25;transform:translateY(5px) scale(.7)} 50%{opacity:1;transform:translateY(-4px) scale(1)} }
+        @keyframes auraFire228 { 0%,100%{opacity:.55;transform:translateY(3px) scale(.8)} 50%{opacity:1;transform:translateY(-5px) scale(1.1)} }
         @media(max-width:620px){
           .aura-custom-grid-227{grid-template-columns:1fr!important}
           .aura-draw-canvas-227{width:min(100%,390px)!important}
@@ -971,6 +974,17 @@ export default function AuraSquare({
         </button>
       </div>
 
+      <AuraTownFeatures
+        panel={townPanel}
+        setPanel={setTownPanel}
+        profile={profile}
+        profiles={profiles}
+        friendships={friendships}
+        citizen={citizenMap.get(profile.id) || null}
+        onRefresh={load}
+        notify={notify}
+      />
+
       {mode === 'square' && (
         <div ref={squareRef} onPointerDown={moveMe} style={{
           position: 'relative', height: 540, overflow: 'hidden', borderRadius: 20, border: '1px solid #3b3b3b',
@@ -978,16 +992,24 @@ export default function AuraSquare({
           cursor: 'crosshair', userSelect: 'none',
         }}>
           <TownBackdrop giftCount={christmasGiftCount} />
+          <button
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => { e.stopPropagation(); setTownPanel('shop') }}
+            style={{ position: 'absolute', right: '5%', top: '27%', zIndex: 14, padding: '4px 7px', borderRadius: 7, border: '1px solid #6d5530', background: 'rgba(255,244,214,.88)', color: '#5a431c', fontSize: 8, fontWeight: 900, cursor: 'pointer', boxShadow: '0 2px 5px rgba(0,0,0,.16)' }}>
+            🛍 Enter Aura Shop
+          </button>
           {christmasGiftSeasonVisible && <button
             onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); setShowGiftPanel(true) }}
             style={{ position: 'absolute', left: '5%', bottom: 6, zIndex: 180, maxWidth: 145, padding: '6px 9px', borderRadius: 10, border: '2px solid #f3d28b', background: 'rgba(49,77,48,.94)', color: '#fff4cf', boxShadow: '0 4px 10px rgba(0,0,0,.22)', fontSize: 9, fontWeight: 900, cursor: 'pointer' }}>
             🎁 {christmasGiftCount > 0 ? `${christmasGiftCount} gift${christmasGiftCount === 1 ? '' : 's'} for you` : giftState?.can_gift ? 'Put a gift under the tree' : 'Christmas gifts'}
           </button>}
-          <div style={{ position: 'absolute', left: 12, top: 12, zIndex: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.78)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{online.size} here now · {profiles.length} citizens · {activeStories.length} square posts</div>
-          {profiles.map((p, i) => {
-            const pos = positions[p.id] || spreadPosition(p.id, i, profiles.length)
+          <div style={{ position: 'absolute', left: 12, top: 12, zIndex: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.78)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{squareOnlineCount} here now · {squareProfiles.length} citizens · {activeStories.filter(s => citizenMap.has(s.user_id)).length} square posts</div>
+          {squareProfiles.map((p, i) => {
+            const pos = positions[p.id] || spreadPosition(p.id, i, squareProfiles.length)
             const citizen = citizenMap.get(p.id), t = tier(Number(p.aura))
+            const cosmetics = citizen?.cosmetics || {}
+            const friendStreak = friendStreakById.get(p.id)
             const story = storyMap.get(p.id)
             const sayings = citizen?.phrases || [], saying = !story && sayings.length ? sayings[(speechTick + i) % sayings.length] : ''
             return (
@@ -1005,15 +1027,17 @@ export default function AuraSquare({
                     : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 9, background: '#efe6c9', color: '#8a6d20', fontSize: 19 }}>▧</div>}
                   <span style={{ position: 'absolute', right: 1, bottom: 1, minWidth: 16, height: 16, borderRadius: 99, background: '#111', color: '#fff', fontSize: 7, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 3px' }}>12h</span>
                 </div>}
-                {saying && <div style={{ position: 'absolute', left: '50%', bottom: '100%', width: 145, marginBottom: 4, transform: 'translateX(-50%)', padding: '6px 8px', borderRadius: '10px 10px 10px 3px', background: 'rgba(255,255,255,.94)', border: '1px solid rgba(0,0,0,.14)', color: '#222', fontSize: 9, overflowWrap: 'anywhere', animation: 'auraTalk227 2.4s ease-in-out infinite' }}>{saying}</div>}
-                <div style={{ position: 'relative', transform: `scale(${t.scale})`, transformOrigin: 'bottom center', animation: `auraHop227 ${1.35 + (i % 6) * .1}s ease-in-out infinite` }}>
+                {saying && <div style={{ position: 'absolute', left: '50%', bottom: '100%', width: 145, marginBottom: 4, transform: 'translateX(-50%)', padding: '6px 8px', borderRadius: '10px 10px 10px 3px', background: cosmetics.bubble === 'bubble_blue' ? 'rgba(219,234,254,.97)' : 'rgba(255,255,255,.94)', border: cosmetics.bubble === 'bubble_blue' ? '1px solid #60a5fa' : '1px solid rgba(0,0,0,.14)', color: cosmetics.bubble === 'bubble_blue' ? '#153e75' : '#222', fontSize: 9, overflowWrap: 'anywhere', animation: 'auraTalk227 2.4s ease-in-out infinite' }}>{saying}</div>}
+                <div style={{ position: 'relative', transform: `scale(${t.scale})`, transformOrigin: 'bottom center', animation: cosmetics.walk === 'walk_float' ? `auraFloat228 ${1.7 + (i % 4) * .12}s ease-in-out infinite` : `auraHop227 ${1.35 + (i % 6) * .1}s ease-in-out infinite` }}>
+                  {cosmetics.trail === 'trail_sparkle' && <div style={{ position: 'absolute', left: -14, right: -14, bottom: 5, height: 25, pointerEvents: 'none' }}>{['✦','·','✧','✦'].map((s,n) => <span key={n} style={{ position: 'absolute', left: `${n * 28}%`, bottom: n % 2 ? 0 : 8, color: '#facc15', fontSize: 12, animation: `auraSparkle228 ${1 + n * .12}s ease-in-out infinite` }}>{s}</span>)}</div>}
+                  {cosmetics.trail === 'trail_fire' && <div style={{ position: 'absolute', left: 4, right: 4, bottom: -2, display: 'flex', justifyContent: 'space-around', pointerEvents: 'none' }}>{['🔥','🔥','🔥'].map((s,n) => <span key={n} style={{ fontSize: 12, animation: `auraFire228 ${.8 + n * .11}s ease-in-out infinite` }}>{s}</span>)}</div>}
                   <div style={{ position: 'absolute', inset: '26% 10% 2%', borderRadius: '50%', boxShadow: `0 0 14px 3px ${t.glow}66` }} />
-                  <AuraBody drawing={citizen?.drawing || []} size={58} clown={t.clown} />
+                  <AuraBody drawing={citizen?.drawing || []} size={58} clown={t.clown} cosmetics={cosmetics} />
                   {online.has(p.id) && <span style={{ position: 'absolute', top: 2, right: 2, width: 9, height: 9, borderRadius: '50%', background: '#22c55e', border: '2px solid #fff' }} />}
                   {t.icon && <span style={{ position: 'absolute', top: -13, left: '50%', transform: 'translateX(-50%)', fontSize: 17 }}>{t.icon}</span>}
                 </div>
-                <div style={{ marginTop: -5, padding: '2px 5px', borderRadius: 7, background: 'rgba(255,255,255,.84)', boxShadow: '0 1px 4px rgba(0,0,0,.14)' }}>
-                  <div style={{ maxWidth: 94, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 9, fontWeight: 900, color: '#111' }}>{p.username}</div>
+                <div style={{ marginTop: -5, padding: '2px 5px', borderRadius: 7, ...nameplateStyle(cosmetics), boxShadow: '0 1px 4px rgba(0,0,0,.14)' }}>
+                  <div style={{ maxWidth: 104, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 9, fontWeight: 900, color: 'inherit' }}>{p.username} {friendStreak ? streakBadge(friendStreak.streak_count) : ''}</div>
                   <div style={{ fontSize: 8, fontWeight: 800, color: Number(p.aura) >= 0 ? '#245fb0' : '#b52c2c' }}>{fmtAura(Number(p.aura))} aura</div>
                 </div>
               </button>
@@ -1022,11 +1046,11 @@ export default function AuraSquare({
           {delivery && <div style={{
             position: 'absolute', left: `${delivery.moving ? delivery.to.x : delivery.from.x}%`, top: `${delivery.moving ? delivery.to.y : delivery.from.y}%`,
             transform: 'translate(-50%,-50%)', transition: 'left 1.5s cubic-bezier(.2,.8,.2,1),top 1.5s cubic-bezier(.2,.8,.2,1)', zIndex: 190, pointerEvents: 'none',
-          }}><div style={{ position: 'relative', animation: 'auraHop227 .55s ease-in-out infinite' }}><AuraBody drawing={citizenMap.get(profile.id)?.drawing || []} size={43} clown={Number(profile.aura) < 0} /><span style={{ position: 'absolute', right: -10, top: 34, fontSize: 21 }}>✉️</span></div></div>}
+          }}><div style={{ position: 'relative', animation: 'auraHop227 .55s ease-in-out infinite' }}><AuraBody drawing={citizenMap.get(profile.id)?.drawing || []} size={43} clown={Number(profile.aura) < 0} cosmetics={citizenMap.get(profile.id)?.cosmetics || {}} /><span style={{ position: 'absolute', right: -10, top: 34, fontSize: 21 }}>✉️</span></div></div>}
           {selected && <div onPointerDown={e => e.stopPropagation()} style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 220, padding: 12, borderRadius: 15, background: 'rgba(17,17,17,.96)', border: '1px solid #444', color: '#eee', boxShadow: '0 12px 30px rgba(0,0,0,.35)' }}>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <div style={{ width: 44, height: 60, borderRadius: 9, background: '#d9d2bc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><AuraBody drawing={citizenMap.get(selected.id)?.drawing || []} size={32} clown={Number(selected.aura) < 0} /></div>
-              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 800, fontSize: 14 }}>{selected.username} {tier(Number(selected.aura)).icon}</div><div style={{ fontSize: 10, color: '#999' }}>{fmtAura(Number(selected.aura))} aura · {tier(Number(selected.aura)).label}</div></div>
+              <div style={{ width: 44, height: 60, borderRadius: 9, background: '#d9d2bc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><AuraBody drawing={citizenMap.get(selected.id)?.drawing || []} size={32} clown={Number(selected.aura) < 0} cosmetics={citizenMap.get(selected.id)?.cosmetics || {}} /></div>
+              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 800, fontSize: 14 }}>{selected.username} {tier(Number(selected.aura)).icon}</div><div style={{ fontSize: 10, color: '#999' }}>{fmtAura(Number(selected.aura))} aura · {tier(Number(selected.aura)).label}</div>{selectedStreak && <div style={{ fontSize: 9, color: '#f0b84d', marginTop: 3 }}>{streakBadge(selectedStreak.streak_count)} {selectedStreak.streak_count}-day friend streak · best {selectedStreak.best_streak}</div>}</div>
               <button onClick={() => setSelectedId(null)} style={{ border: 0, background: 'transparent', color: '#aaa', fontSize: 20, cursor: 'pointer' }}>×</button>
             </div>
             {selected.id !== profile.id && <div style={{ display: 'flex', gap: 7, marginTop: 9, flexWrap: 'wrap' }}>
