@@ -292,10 +292,6 @@ function AuraBody({ drawing = [], size = 64, clown = false, cosmetics = {} }: { 
           strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
       ))}
       {clown && <ClownFace />}
-      {cosmetics.hat === 'hat_beanie' && <g pointerEvents="none">
-        <path d="M34 16 Q50 1 66 16 L64 21 Q50 14 36 21 Z" fill="#2563eb" stroke="#183e7c" strokeWidth="2" />
-        <rect x="34" y="15" width="32" height="7" rx="3.5" fill="#3b82f6" stroke="#183e7c" strokeWidth="1.5" />
-      </g>}
       {cosmetics.hat === 'hat_halo' && <g pointerEvents="none">
         <ellipse cx="50" cy="-1" rx="19" ry="5" fill="none" stroke="#facc15" strokeWidth="4" />
         <ellipse cx="50" cy="-1" rx="19" ry="5" fill="none" stroke="#fff3a3" strokeWidth="1.3" />
@@ -367,14 +363,6 @@ export default function AuraSquare({
   const roomRef = useRef<any>(null)
   const wanderCursorRef = useRef(0)
   const storyInputRef = useRef<HTMLInputElement>(null)
-  const joystickBaseRef = useRef<HTMLDivElement>(null)
-  const joystickKnobRef = useRef<HTMLDivElement>(null)
-  const joystickPointerRef = useRef<number | null>(null)
-  const joystickVectorRef = useRef<Point>({ x: 0, y: 0 })
-  const joystickFrameRef = useRef<number | null>(null)
-  const joystickLastFrameRef = useRef(0)
-  const joystickLastBroadcastRef = useRef(0)
-  const positionsRef = useRef<Record<string, Point>>({})
 
   const friendIds = useMemo(() => {
     const ids = new Set<string>()
@@ -477,7 +465,6 @@ export default function AuraSquare({
   }, [profile.id])
 
   useEffect(() => { onUnreadChange?.(unread.length) }, [unread.length, onUnreadChange])
-  useEffect(() => { positionsRef.current = positions }, [positions])
 
   useEffect(() => {
     loadChristmasGifts()
@@ -589,97 +576,6 @@ export default function AuraSquare({
     setPositions(old => ({ ...old, [profile.id]: p }))
     roomRef.current?.send({ type: 'broadcast', event: 'move', payload: { user_id: profile.id, ...p } })
   }
-
-  const broadcastMyPosition = (position?: Point) => {
-    if (!hasCitizen) return
-    const p = position || positionsRef.current[profile.id]
-    if (!p) return
-    roomRef.current?.send({ type: 'broadcast', event: 'move', payload: { user_id: profile.id, ...p } })
-  }
-
-  const updateJoystickVector = (clientX: number, clientY: number) => {
-    const base = joystickBaseRef.current
-    if (!base) return
-    const r = base.getBoundingClientRect()
-    const dx = clientX - (r.left + r.width / 2)
-    const dy = clientY - (r.top + r.height / 2)
-    const max = Math.max(1, r.width * .32)
-    const dist = Math.hypot(dx, dy)
-    const scale = dist > max ? max / dist : 1
-    const x = dx * scale
-    const y = dy * scale
-    joystickVectorRef.current = { x: x / max, y: y / max }
-    if (joystickKnobRef.current) joystickKnobRef.current.style.transform = `translate(${x}px,${y}px)`
-  }
-
-  const runJoystick = (time: number) => {
-    if (joystickPointerRef.current === null) {
-      joystickFrameRef.current = null
-      return
-    }
-    const previous = joystickLastFrameRef.current || time
-    const dt = Math.min(.05, Math.max(0, (time - previous) / 1000))
-    joystickLastFrameRef.current = time
-    const vector = joystickVectorRef.current
-    const magnitude = Math.min(1, Math.hypot(vector.x, vector.y))
-
-    if (magnitude > .08) {
-      setPositions(old => {
-        const current = old[profile.id] || spreadPosition(profile.id, Math.max(0, squareProfiles.findIndex(p => p.id === profile.id)), squareProfiles.length)
-        const speed = 9.2
-        const proposed = {
-          x: clamp(current.x + vector.x * speed * dt, 6, 94),
-          y: clamp(current.y + vector.y * speed * dt, 20, 82),
-        }
-        const nextPos = hasRoom(proposed, old, profile.id, 6.8) ? proposed : current
-        const next = { ...old, [profile.id]: nextPos }
-        positionsRef.current = next
-        return next
-      })
-
-      if (time - joystickLastBroadcastRef.current >= 3000) {
-        joystickLastBroadcastRef.current = time
-        window.setTimeout(() => broadcastMyPosition(), 0)
-      }
-    }
-
-    joystickFrameRef.current = window.requestAnimationFrame(runJoystick)
-  }
-
-  const startJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!hasCitizen || joystickPointerRef.current !== null) return
-    e.preventDefault()
-    e.stopPropagation()
-    joystickPointerRef.current = e.pointerId
-    joystickLastFrameRef.current = performance.now()
-    joystickLastBroadcastRef.current = performance.now()
-    try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
-    updateJoystickVector(e.clientX, e.clientY)
-    joystickFrameRef.current = window.requestAnimationFrame(runJoystick)
-  }
-
-  const moveJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (joystickPointerRef.current !== e.pointerId) return
-    e.preventDefault()
-    e.stopPropagation()
-    updateJoystickVector(e.clientX, e.clientY)
-  }
-
-  const stopJoystick = (e?: ReactPointerEvent<HTMLDivElement>) => {
-    if (e && joystickPointerRef.current !== e.pointerId) return
-    if (e) { e.preventDefault(); e.stopPropagation() }
-    joystickPointerRef.current = null
-    joystickVectorRef.current = { x: 0, y: 0 }
-    joystickLastFrameRef.current = 0
-    if (joystickFrameRef.current !== null) window.cancelAnimationFrame(joystickFrameRef.current)
-    joystickFrameRef.current = null
-    if (joystickKnobRef.current) joystickKnobRef.current.style.transform = 'translate(0px,0px)'
-    broadcastMyPosition()
-  }
-
-  useEffect(() => () => {
-    if (joystickFrameRef.current !== null) window.cancelAnimationFrame(joystickFrameRef.current)
-  }, [])
 
   const startCustomize = () => {
     const me = citizenMap.get(profile.id)
@@ -960,7 +856,7 @@ export default function AuraSquare({
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
         <div style={{ flex: 1, minWidth: 190 }}>
           <div style={{ fontSize: 20, fontWeight: 800 }}>Aura Square</div>
-          <div style={{ fontSize: 11, color: '#777', marginTop: 2 }}>Customize to become a citizen, then use the on-screen stick or tap the plaza to move around.</div>
+          <div style={{ fontSize: 11, color: '#777', marginTop: 2 }}>Customize to become a citizen, then tap the plaza to move your Aura around.</div>
         </div>
         {christmasGiftSeasonVisible && <button onClick={() => { setShowGiftPanel(true); setMode('square') }} style={{ position: 'relative', padding: '8px 11px', borderRadius: 9, border: '1px solid #c2413a', background: '#2a1717', color: '#ffb4ac', fontWeight: 800, cursor: 'pointer' }}>
           🎁 Christmas Gifts
@@ -1053,19 +949,6 @@ export default function AuraSquare({
             position: 'absolute', left: `${delivery.moving ? delivery.to.x : delivery.from.x}%`, top: `${delivery.moving ? delivery.to.y : delivery.from.y}%`,
             transform: 'translate(-50%,-50%)', transition: 'left 1.5s cubic-bezier(.2,.8,.2,1),top 1.5s cubic-bezier(.2,.8,.2,1)', zIndex: 190, pointerEvents: 'none',
           }}><div style={{ position: 'relative', animation: 'auraHop227 .55s ease-in-out infinite' }}><AuraBody drawing={citizenMap.get(profile.id)?.drawing || []} size={43} clown={Number(profile.aura) < 0} cosmetics={citizenMap.get(profile.id)?.cosmetics || {}} /><span style={{ position: 'absolute', right: -10, top: 34, fontSize: 21 }}>✉️</span></div></div>}
-          {hasCitizen && !selected && <div
-            ref={joystickBaseRef}
-            onPointerDown={startJoystick}
-            onPointerMove={moveJoystick}
-            onPointerUp={stopJoystick}
-            onPointerCancel={stopJoystick}
-            onLostPointerCapture={stopJoystick}
-            onContextMenu={e => e.preventDefault()}
-            style={{ position: 'absolute', right: 16, bottom: 16, zIndex: 205, width: 92, height: 92, borderRadius: '50%', background: 'rgba(20,20,20,.58)', border: '2px solid rgba(255,255,255,.52)', boxShadow: '0 7px 20px rgba(0,0,0,.25),inset 0 0 0 8px rgba(255,255,255,.06)', touchAction: 'none', cursor: 'grab', userSelect: 'none' }}>
-              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 42, height: 42, marginLeft: -21, marginTop: -21, borderRadius: '50%', border: '1px solid rgba(255,255,255,.18)', background: 'rgba(255,255,255,.08)' }} />
-              <div ref={joystickKnobRef} style={{ position: 'absolute', left: '50%', top: '50%', width: 34, height: 34, marginLeft: -17, marginTop: -17, borderRadius: '50%', background: 'linear-gradient(#f2f2f2,#aaa)', border: '2px solid #666', boxShadow: '0 3px 7px rgba(0,0,0,.35)', pointerEvents: 'none', willChange: 'transform' }} />
-              <div style={{ position: 'absolute', left: 0, right: 0, bottom: -17, color: 'rgba(255,255,255,.8)', textAlign: 'center', fontSize: 8, fontWeight: 800, textShadow: '0 1px 3px #000' }}>MOVE</div>
-            </div>}
           {selected && <div onPointerDown={e => e.stopPropagation()} style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 220, padding: 12, borderRadius: 15, background: 'rgba(17,17,17,.96)', border: '1px solid #444', color: '#eee', boxShadow: '0 12px 30px rgba(0,0,0,.35)' }}>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <div style={{ width: 44, height: 60, borderRadius: 9, background: '#d9d2bc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><AuraBody drawing={citizenMap.get(selected.id)?.drawing || []} size={32} clown={Number(selected.aura) < 0} cosmetics={citizenMap.get(selected.id)?.cosmetics || {}} /></div>
