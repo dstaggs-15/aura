@@ -482,12 +482,12 @@ export default function AuraSquare({
   useEffect(() => {
     setPositions(old => {
       const next = { ...old }
-      profiles.forEach((p, index) => {
-        if (!next[p.id]) next[p.id] = spreadPosition(p.id, index, profiles.length)
+      squareProfiles.forEach((p, index) => {
+        if (!next[p.id]) next[p.id] = spreadPosition(p.id, index, squareProfiles.length)
       })
       return next
     })
-  }, [profiles])
+  }, [squareProfiles])
 
   useEffect(() => {
     const room = supabase.channel('aura-square-room-v227', { config: { presence: { key: profile.id } } })
@@ -515,14 +515,16 @@ export default function AuraSquare({
   useEffect(() => {
     const wander = window.setInterval(() => {
       setPositions(old => {
-        if (!profiles.length) return old
+        const wanderers = squareProfiles.filter(p => p.id !== profile.id)
+        if (!wanderers.length) return old
         const next = { ...old }
-        const moveCount = Math.max(1, Math.ceil(profiles.length / 6))
+        const moveCount = Math.max(1, Math.ceil(wanderers.length / 6))
         for (let stepIndex = 0; stepIndex < moveCount; stepIndex++) {
-          const profileIndex = (wanderCursorRef.current + stepIndex) % profiles.length
-          const p = profiles[profileIndex]
-          const current = next[p.id] || spreadPosition(p.id, profileIndex, profiles.length)
-          const home = spreadPosition(p.id, profileIndex, profiles.length)
+          const profileIndex = (wanderCursorRef.current + stepIndex) % wanderers.length
+          const p = wanderers[profileIndex]
+          const squareIndex = squareProfiles.findIndex(x => x.id === p.id)
+          const current = next[p.id] || spreadPosition(p.id, Math.max(0, squareIndex), squareProfiles.length)
+          const home = spreadPosition(p.id, Math.max(0, squareIndex), squareProfiles.length)
           let candidate = current
 
           for (let attempt = 0; attempt < 8; attempt++) {
@@ -542,13 +544,13 @@ export default function AuraSquare({
 
           next[p.id] = candidate
         }
-        wanderCursorRef.current = (wanderCursorRef.current + moveCount) % profiles.length
+        wanderCursorRef.current = (wanderCursorRef.current + moveCount) % wanderers.length
         return next
       })
     }, 1850)
     const talk = window.setInterval(() => setSpeechTick(v => v + 1), 9000)
     return () => { window.clearInterval(wander); window.clearInterval(talk) }
-  }, [profiles])
+  }, [squareProfiles, profile.id])
 
   useEffect(() => {
     if (!initialRecipientId || !friendIds.has(initialRecipientId)) return
@@ -559,6 +561,7 @@ export default function AuraSquare({
   }, [initialRecipientId, friendIds, onRecipientHandled])
 
   const moveMe = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!hasCitizen) return
     if (!squareRef.current || e.target !== e.currentTarget) return
     const r = squareRef.current.getBoundingClientRect()
     const requested = { x: clamp((e.clientX - r.left) / r.width * 100, 6, 94), y: clamp((e.clientY - r.top) / r.height * 100, 20, 82) }
@@ -571,6 +574,97 @@ export default function AuraSquare({
     setPositions(old => ({ ...old, [profile.id]: p }))
     roomRef.current?.send({ type: 'broadcast', event: 'move', payload: { user_id: profile.id, ...p } })
   }
+
+  const broadcastMyPosition = (position?: Point) => {
+    if (!hasCitizen) return
+    const p = position || positionsRef.current[profile.id]
+    if (!p) return
+    roomRef.current?.send({ type: 'broadcast', event: 'move', payload: { user_id: profile.id, ...p } })
+  }
+
+  const updateJoystickVector = (clientX: number, clientY: number) => {
+    const base = joystickBaseRef.current
+    if (!base) return
+    const r = base.getBoundingClientRect()
+    const dx = clientX - (r.left + r.width / 2)
+    const dy = clientY - (r.top + r.height / 2)
+    const max = Math.max(1, r.width * .32)
+    const dist = Math.hypot(dx, dy)
+    const scale = dist > max ? max / dist : 1
+    const x = dx * scale
+    const y = dy * scale
+    joystickVectorRef.current = { x: x / max, y: y / max }
+    if (joystickKnobRef.current) joystickKnobRef.current.style.transform = `translate(${x}px,${y}px)`
+  }
+
+  const runJoystick = (time: number) => {
+    if (joystickPointerRef.current === null) {
+      joystickFrameRef.current = null
+      return
+    }
+    const previous = joystickLastFrameRef.current || time
+    const dt = Math.min(.05, Math.max(0, (time - previous) / 1000))
+    joystickLastFrameRef.current = time
+    const vector = joystickVectorRef.current
+    const magnitude = Math.min(1, Math.hypot(vector.x, vector.y))
+
+    if (magnitude > .08) {
+      setPositions(old => {
+        const current = old[profile.id] || spreadPosition(profile.id, Math.max(0, squareProfiles.findIndex(p => p.id === profile.id)), squareProfiles.length)
+        const speed = 9.2
+        const proposed = {
+          x: clamp(current.x + vector.x * speed * dt, 6, 94),
+          y: clamp(current.y + vector.y * speed * dt, 20, 82),
+        }
+        const nextPos = hasRoom(proposed, old, profile.id, 6.8) ? proposed : current
+        const next = { ...old, [profile.id]: nextPos }
+        positionsRef.current = next
+        return next
+      })
+
+      if (time - joystickLastBroadcastRef.current >= 3000) {
+        joystickLastBroadcastRef.current = time
+        window.setTimeout(() => broadcastMyPosition(), 0)
+      }
+    }
+
+    joystickFrameRef.current = window.requestAnimationFrame(runJoystick)
+  }
+
+  const startJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!hasCitizen || joystickPointerRef.current !== null) return
+    e.preventDefault()
+    e.stopPropagation()
+    joystickPointerRef.current = e.pointerId
+    joystickLastFrameRef.current = performance.now()
+    joystickLastBroadcastRef.current = performance.now()
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
+    updateJoystickVector(e.clientX, e.clientY)
+    joystickFrameRef.current = window.requestAnimationFrame(runJoystick)
+  }
+
+  const moveJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (joystickPointerRef.current !== e.pointerId) return
+    e.preventDefault()
+    e.stopPropagation()
+    updateJoystickVector(e.clientX, e.clientY)
+  }
+
+  const stopJoystick = (e?: ReactPointerEvent<HTMLDivElement>) => {
+    if (e && joystickPointerRef.current !== e.pointerId) return
+    if (e) { e.preventDefault(); e.stopPropagation() }
+    joystickPointerRef.current = null
+    joystickVectorRef.current = { x: 0, y: 0 }
+    joystickLastFrameRef.current = 0
+    if (joystickFrameRef.current !== null) window.cancelAnimationFrame(joystickFrameRef.current)
+    joystickFrameRef.current = null
+    if (joystickKnobRef.current) joystickKnobRef.current.style.transform = 'translate(0px,0px)'
+    broadcastMyPosition()
+  }
+
+  useEffect(() => () => {
+    if (joystickFrameRef.current !== null) window.cancelAnimationFrame(joystickFrameRef.current)
+  }, [])
 
   const startCustomize = () => {
     const me = citizenMap.get(profile.id)
