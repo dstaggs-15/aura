@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { supabase } from '@/lib/supabase'
 import type { Friendship, Profile } from '@/lib/types'
 
@@ -252,7 +252,7 @@ export default function AuraTownFeatures({
     return game.winner_id === profile.id ? 'You won' : `${game.opponent_username} won`
   }
 
-  const overlay = (body: React.ReactNode) => panel && (
+  const overlay = (body: ReactNode) => panel && (
     <div onClick={() => !busy && setPanel(null)} style={{ position: 'fixed', inset: 0, zIndex: 540, background: 'rgba(0,0,0,.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 15 }}>
       <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 520, maxHeight: '92vh', overflowY: 'auto', borderRadius: 18, background: '#131313', border: '1px solid #383838', color: '#eee', padding: 16, boxShadow: '0 24px 80px rgba(0,0,0,.62)' }}>
         {body}
