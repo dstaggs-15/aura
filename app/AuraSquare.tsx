@@ -960,13 +960,13 @@ export default function AuraSquare({
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
         <div style={{ flex: 1, minWidth: 190 }}>
           <div style={{ fontSize: 20, fontWeight: 800 }}>Aura Square</div>
-          <div style={{ fontSize: 11, color: '#777', marginTop: 2 }}>The town square for the citizens of Aura. Tap the plaza to move your Aura.</div>
+          <div style={{ fontSize: 11, color: '#777', marginTop: 2 }}>Customize to become a citizen, then use the on-screen stick or tap the plaza to move around.</div>
         </div>
         {christmasGiftSeasonVisible && <button onClick={() => { setShowGiftPanel(true); setMode('square') }} style={{ position: 'relative', padding: '8px 11px', borderRadius: 9, border: '1px solid #c2413a', background: '#2a1717', color: '#ffb4ac', fontWeight: 800, cursor: 'pointer' }}>
           🎁 Christmas Gifts
           {christmasGiftCount > 0 && <span style={{ position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, borderRadius: 99, background: '#ef4444', color: '#fff', border: '2px solid #0d0d0d', fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{christmasGiftCount}</span>}
         </button>}
-        <button onClick={() => { setShowStoryComposer(true); setMode('square') }} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #eab308', background: myStory ? '#3c3215' : '#1d1a10', color: '#f5cf55', fontWeight: 800, cursor: 'pointer' }}>{myStory ? 'Replace Square Post' : 'Post in Square'}</button>
+        {hasCitizen && <button onClick={() => { setShowStoryComposer(true); setMode('square') }} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #eab308', background: myStory ? '#3c3215' : '#1d1a10', color: '#f5cf55', fontWeight: 800, cursor: 'pointer' }}>{myStory ? 'Replace Square Post' : 'Post in Square'}</button>}
         <button onClick={startCustomize} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #3b82f6', background: mode === 'customize' ? '#1e3a5f' : '#161616', color: '#8ab8ff', fontWeight: 700, cursor: 'pointer' }}>Customize</button>
         <button onClick={() => setMode(mode === 'letters' ? 'square' : 'letters')} style={{ position: 'relative', padding: '8px 11px', borderRadius: 9, border: '1px solid #444', background: mode === 'letters' ? '#242424' : '#161616', color: '#ddd', fontWeight: 700, cursor: 'pointer' }}>
           Letters
@@ -1005,6 +1005,12 @@ export default function AuraSquare({
             🎁 {christmasGiftCount > 0 ? `${christmasGiftCount} gift${christmasGiftCount === 1 ? '' : 's'} for you` : giftState?.can_gift ? 'Put a gift under the tree' : 'Christmas gifts'}
           </button>}
           <div style={{ position: 'absolute', left: 12, top: 12, zIndex: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.78)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{squareOnlineCount} here now · {squareProfiles.length} citizens · {activeStories.filter(s => citizenMap.has(s.user_id)).length} square posts</div>
+          {!hasCitizen && <div onPointerDown={e => e.stopPropagation()} style={{ position: 'absolute', left: '50%', top: '55%', transform: 'translate(-50%,-50%)', zIndex: 230, width: 'min(88%,360px)', padding: 18, borderRadius: 17, background: 'rgba(15,15,15,.94)', border: '1px solid #555', color: '#eee', textAlign: 'center', boxShadow: '0 18px 45px rgba(0,0,0,.42)' }}>
+            <div style={{ fontSize: 26, marginBottom: 6 }}>✏️</div>
+            <div style={{ fontWeight: 900, fontSize: 17 }}>Create your Aura to enter the Square</div>
+            <div style={{ color: '#888', fontSize: 10, lineHeight: 1.45, marginTop: 6 }}>Only people who customize a citizen appear here now. This keeps inactive/default stickmen from crowding Aura Town Square.</div>
+            <button onClick={startCustomize} style={{ marginTop: 12, padding: '9px 14px', borderRadius: 10, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 900, cursor: 'pointer' }}>Customize my Aura</button>
+          </div>}
           {squareProfiles.map((p, i) => {
             const pos = positions[p.id] || spreadPosition(p.id, i, squareProfiles.length)
             const citizen = citizenMap.get(p.id), t = tier(Number(p.aura))
@@ -1047,6 +1053,19 @@ export default function AuraSquare({
             position: 'absolute', left: `${delivery.moving ? delivery.to.x : delivery.from.x}%`, top: `${delivery.moving ? delivery.to.y : delivery.from.y}%`,
             transform: 'translate(-50%,-50%)', transition: 'left 1.5s cubic-bezier(.2,.8,.2,1),top 1.5s cubic-bezier(.2,.8,.2,1)', zIndex: 190, pointerEvents: 'none',
           }}><div style={{ position: 'relative', animation: 'auraHop227 .55s ease-in-out infinite' }}><AuraBody drawing={citizenMap.get(profile.id)?.drawing || []} size={43} clown={Number(profile.aura) < 0} cosmetics={citizenMap.get(profile.id)?.cosmetics || {}} /><span style={{ position: 'absolute', right: -10, top: 34, fontSize: 21 }}>✉️</span></div></div>}
+          {hasCitizen && !selected && <div
+            ref={joystickBaseRef}
+            onPointerDown={startJoystick}
+            onPointerMove={moveJoystick}
+            onPointerUp={stopJoystick}
+            onPointerCancel={stopJoystick}
+            onLostPointerCapture={stopJoystick}
+            onContextMenu={e => e.preventDefault()}
+            style={{ position: 'absolute', right: 16, bottom: 16, zIndex: 205, width: 92, height: 92, borderRadius: '50%', background: 'rgba(20,20,20,.58)', border: '2px solid rgba(255,255,255,.52)', boxShadow: '0 7px 20px rgba(0,0,0,.25),inset 0 0 0 8px rgba(255,255,255,.06)', touchAction: 'none', cursor: 'grab', userSelect: 'none' }}>
+              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 42, height: 42, marginLeft: -21, marginTop: -21, borderRadius: '50%', border: '1px solid rgba(255,255,255,.18)', background: 'rgba(255,255,255,.08)' }} />
+              <div ref={joystickKnobRef} style={{ position: 'absolute', left: '50%', top: '50%', width: 34, height: 34, marginLeft: -17, marginTop: -17, borderRadius: '50%', background: 'linear-gradient(#f2f2f2,#aaa)', border: '2px solid #666', boxShadow: '0 3px 7px rgba(0,0,0,.35)', pointerEvents: 'none', willChange: 'transform' }} />
+              <div style={{ position: 'absolute', left: 0, right: 0, bottom: -17, color: 'rgba(255,255,255,.8)', textAlign: 'center', fontSize: 8, fontWeight: 800, textShadow: '0 1px 3px #000' }}>MOVE</div>
+            </div>}
           {selected && <div onPointerDown={e => e.stopPropagation()} style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 220, padding: 12, borderRadius: 15, background: 'rgba(17,17,17,.96)', border: '1px solid #444', color: '#eee', boxShadow: '0 12px 30px rgba(0,0,0,.35)' }}>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <div style={{ width: 44, height: 60, borderRadius: 9, background: '#d9d2bc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><AuraBody drawing={citizenMap.get(selected.id)?.drawing || []} size={32} clown={Number(selected.aura) < 0} cosmetics={citizenMap.get(selected.id)?.cosmetics || {}} /></div>
