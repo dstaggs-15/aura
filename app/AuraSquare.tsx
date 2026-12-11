@@ -137,6 +137,13 @@ const tier = (aura: number) => aura >= 2000
         ? { icon: '', label: 'Clown', scale: .96, glow: '#ef4444', clown: true }
         : { icon: '', label: 'Citizen', scale: 1, glow: '#666', clown: false }
 
+const streakBadge = (days: number) => days >= 30 ? '💎' : days >= 14 ? '💫' : days >= 7 ? '🔥' : days >= 3 ? '🤝' : days > 0 ? '•' : ''
+const nameplateStyle = (cosmetics?: Record<string, string | null>) => cosmetics?.nameplate === 'nameplate_legend'
+  ? { background: 'linear-gradient(90deg,rgba(70,31,106,.95),rgba(177,124,31,.95))', color: '#fff3b0', border: '1px solid #e6b84a' }
+  : cosmetics?.nameplate === 'nameplate_gold'
+    ? { background: 'rgba(239,194,76,.94)', color: '#2d2308', border: '1px solid #9a7620' }
+    : { background: 'rgba(255,255,255,.84)', color: '#111', border: '1px solid transparent' }
+
 function ClownFace() {
   return (
     <g pointerEvents="none">
@@ -270,7 +277,7 @@ function TownBackdrop({ giftCount = 0 }: { giftCount?: number }) {
   )
 }
 
-function AuraBody({ drawing = [], size = 64, clown = false }: { drawing?: Stroke[]; size?: number; clown?: boolean }) {
+function AuraBody({ drawing = [], size = 64, clown = false, cosmetics = {} }: { drawing?: Stroke[]; size?: number; clown?: boolean; cosmetics?: Record<string, string | null> }) {
   return (
     <svg viewBox="0 0 100 140" width={size} height={size * 1.4} aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
       <circle cx="50" cy="20" r="16" fill="#080808" />
@@ -285,6 +292,14 @@ function AuraBody({ drawing = [], size = 64, clown = false }: { drawing?: Stroke
           strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
       ))}
       {clown && <ClownFace />}
+      {cosmetics.hat === 'hat_beanie' && <g pointerEvents="none">
+        <path d="M34 16 Q50 1 66 16 L64 21 Q50 14 36 21 Z" fill="#2563eb" stroke="#183e7c" strokeWidth="2" />
+        <rect x="34" y="15" width="32" height="7" rx="3.5" fill="#3b82f6" stroke="#183e7c" strokeWidth="1.5" />
+      </g>}
+      {cosmetics.hat === 'hat_halo' && <g pointerEvents="none">
+        <ellipse cx="50" cy="-1" rx="19" ry="5" fill="none" stroke="#facc15" strokeWidth="4" />
+        <ellipse cx="50" cy="-1" rx="19" ry="5" fill="none" stroke="#fff3a3" strokeWidth="1.3" />
+      </g>}
     </svg>
   )
 }
