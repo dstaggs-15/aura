@@ -1,0 +1,396 @@
+'use client'
+
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { supabase } from '@/lib/supabase'
+import type { Friendship, Profile } from '@/lib/types'
+
+export type TownPanel = 'quests' | 'shop' | 'games' | null
+
+type Quest = {
+  key: string
+  title: string
+  description: string
+  reward: number
+  progress: number
+  target: number
+  completed: boolean
+  claimed: boolean
+}
+
+type QuestState = {
+  today: string
+  week_start: string
+  daily: Quest[]
+  weekly: Quest[]
+}
+
+type ShopItem = {
+  key: string
+  name: string
+  category: 'hat' | 'bubble' | 'trail' | 'nameplate' | 'walk'
+  price: number
+  description: string
+  icon: string
+}
+
+type Game = {
+  id: number
+  game_type: 'rps' | 'ttt'
+  wager: number
+  status: 'pending' | 'active' | 'finished' | 'cancelled'
+  role: 'challenger' | 'opponent'
+  opponent_id: string
+  opponent_username: string
+  board: string[] | null
+  your_turn: boolean
+  winner_id: string | null
+  result: string | null
+  your_move: string | null
+  opponent_move: string | null
+  created_at: string
+  updated_at: string
+}
+
+type CitizenLite = {
+  cosmetics?: Record<string, string | null>
+} | null
+
+const SHOP: ShopItem[] = [
+  { key: 'hat_beanie', name: 'Beanie', category: 'hat', price: 25, description: 'A simple hat for your Aura.', icon: '🧢' },
+  { key: 'bubble_blue', name: 'Blue Speech Bubble', category: 'bubble', price: 40, description: 'Changes your Square speech bubble.', icon: '💬' },
+  { key: 'trail_sparkle', name: 'Sparkle Trail', category: 'trail', price: 75, description: 'Leaves sparkles behind your Aura.', icon: '✨' },
+  { key: 'nameplate_gold', name: 'Gold Nameplate', category: 'nameplate', price: 120, description: 'A gold username plate in the Square.', icon: '🏷️' },
+  { key: 'walk_float', name: 'Float Walk', category: 'walk', price: 180, description: 'Your Aura floats instead of hopping.', icon: '☁️' },
+  { key: 'hat_halo', name: 'Halo', category: 'hat', price: 250, description: 'A glowing halo above your Aura.', icon: '😇' },
+  { key: 'trail_fire', name: 'Fire Trail', category: 'trail', price: 400, description: 'A ridiculous fire trail.', icon: '🔥' },
+  { key: 'nameplate_legend', name: 'Legend Nameplate', category: 'nameplate', price: 1000, description: 'The expensive prestige nameplate.', icon: '👑' },
+]
+
+const fmt = (n: number) => `${n >= 0 ? '+' : ''}${Number(n || 0).toLocaleString()}`
+
+export default function AuraTownFeatures({
+  panel,
+  setPanel,
+  profile,
+  profiles,
+  friendships,
+  citizen,
+  onRefresh,
+  notify,
+}: {
+  panel: TownPanel
+  setPanel: (panel: TownPanel) => void
+  profile: Profile
+  profiles: Profile[]
+  friendships: Friendship[]
+  citizen: CitizenLite
+  onRefresh: () => Promise<void>
+  notify: (message: string, type?: string) => void
+}) {
+  const [questState, setQuestState] = useState<QuestState | null>(null)
+  const [inventory, setInventory] = useState<Set<string>>(new Set())
+  const [weeklyPool, setWeeklyPool] = useState(0)
+  const [games, setGames] = useState<Game[]>([])
+  const [busy, setBusy] = useState<string | null>(null)
+  const [opponentId, setOpponentId] = useState('')
+  const [gameType, setGameType] = useState<'rps' | 'ttt'>('rps')
+  const [wager, setWager] = useState('5')
+  const [rpsMove, setRpsMove] = useState('rock')
+  const [acceptMoves, setAcceptMoves] = useState<Record<number, string>>({})
+
+  const friendIds = useMemo(() => {
+    const ids = new Set<string>()
+    friendships.filter(f => f.status === 'accepted').forEach(f => {
+      if (f.requester_id === profile.id) ids.add(f.addressee_id)
+      if (f.addressee_id === profile.id) ids.add(f.requester_id)
+    })
+    return ids
+  }, [friendships, profile.id])
+
+  const friendProfiles = useMemo(
+    () => profiles.filter(p => friendIds.has(p.id)),
+    [profiles, friendIds]
+  )
+
+  const loadQuests = async () => {
+    const { data, error } = await supabase.rpc('get_aura_quest_state')
+    if (error) return console.warn('Aura quests:', error.message)
+    setQuestState(data as QuestState)
+  }
+
+  const loadShop = async () => {
+    const [owned, pool] = await Promise.all([
+      supabase.from('aura_shop_inventory').select('item_key'),
+      supabase.from('tax_bucket').select('amount').eq('id', 1).maybeSingle(),
+    ])
+    if (!owned.error) setInventory(new Set((owned.data || []).map((x: any) => String(x.item_key))))
+    if (!pool.error) setWeeklyPool(Number(pool.data?.amount || 0))
+  }
+
+  const loadGames = async () => {
+    const { data, error } = await supabase.rpc('list_square_games')
+    if (error) return console.warn('Aura Square games:', error.message)
+    setGames((data || []) as Game[])
+  }
+
+  useEffect(() => {
+    if (panel === 'quests') loadQuests()
+    if (panel === 'shop') loadShop()
+    if (panel === 'games') loadGames()
+  }, [panel])
+
+  useEffect(() => {
+    if (panel !== 'games') return
+    const timer = window.setInterval(loadGames, 5000)
+    return () => window.clearInterval(timer)
+  }, [panel])
+
+  const claimQuest = async (quest: Quest) => {
+    if (!quest.completed || quest.claimed || busy) return
+    setBusy(quest.key)
+    const { data, error } = await supabase.rpc('claim_aura_quest', { p_quest_key: quest.key })
+    setBusy(null)
+    if (error) return notify(error.message, 'neg')
+    notify(`Quest complete: +${Number((data as any)?.reward || quest.reward)} Aura`, 'pos')
+    await loadQuests()
+  }
+
+  const buyItem = async (item: ShopItem) => {
+    if (busy) return
+    setBusy(item.key)
+    const { data, error } = await supabase.rpc('buy_aura_shop_item', { p_item_key: item.key })
+    setBusy(null)
+    if (error) return notify(error.message, 'neg')
+    const result = data as any
+    notify(`Bought ${item.name}. ${Number(result?.price || item.price)} Aura went into the weekly post pool.`, 'pos')
+    await Promise.all([loadShop(), onRefresh()])
+  }
+
+  const equipItem = async (item: ShopItem) => {
+    if (busy || !citizen) return
+    setBusy(`equip-${item.key}`)
+    const { error } = await supabase.rpc('equip_aura_shop_item', {
+      p_category: item.category,
+      p_item_key: item.key,
+    })
+    setBusy(null)
+    if (error) return notify(error.message, 'neg')
+    notify(`${item.name} equipped`, 'pos')
+    await onRefresh()
+  }
+
+  const unequip = async (category: ShopItem['category']) => {
+    if (busy || !citizen) return
+    setBusy(`unequip-${category}`)
+    const { error } = await supabase.rpc('equip_aura_shop_item', {
+      p_category: category,
+      p_item_key: null,
+    })
+    setBusy(null)
+    if (error) return notify(error.message, 'neg')
+    await onRefresh()
+  }
+
+  const createGame = async () => {
+    const amount = Number(wager)
+    if (!opponentId) return notify('Choose a friend to challenge', 'neg')
+    if (!Number.isInteger(amount) || amount < 1 || amount > 100) return notify('Wager must be 1–100 Aura', 'neg')
+    if (amount > Number(profile.aura || 0)) return notify('You do not have enough Aura for that wager', 'neg')
+    if (busy) return
+
+    setBusy('create-game')
+    const { error } = await supabase.rpc('create_square_game', {
+      p_opponent_id: opponentId,
+      p_game_type: gameType,
+      p_wager: amount,
+      p_move: gameType === 'rps' ? rpsMove : null,
+    })
+    setBusy(null)
+    if (error) return notify(error.message, 'neg')
+
+    notify('Challenge sent. Your wager is held until they answer.', 'pos')
+    setOpponentId('')
+    await loadGames()
+  }
+
+  const acceptGame = async (game: Game) => {
+    if (busy) return
+    setBusy(`accept-${game.id}`)
+    const { error } = await supabase.rpc('accept_square_game', {
+      p_game_id: game.id,
+      p_move: game.game_type === 'rps' ? (acceptMoves[game.id] || 'rock') : null,
+    })
+    setBusy(null)
+    if (error) return notify(error.message, 'neg')
+    await loadGames()
+  }
+
+  const cancelGame = async (game: Game, decline = false) => {
+    if (busy) return
+    setBusy(`cancel-${game.id}`)
+    const { error } = decline
+      ? await supabase.rpc('decline_square_game', { p_game_id: game.id })
+      : await supabase.rpc('cancel_square_game', { p_game_id: game.id })
+    setBusy(null)
+    if (error) return notify(error.message, 'neg')
+    await loadGames()
+  }
+
+  const playCell = async (game: Game, index: number) => {
+    if (busy || !game.your_turn || game.board?.[index]) return
+    setBusy(`cell-${game.id}`)
+    const { error } = await supabase.rpc('play_ttt_move', { p_game_id: game.id, p_cell: index + 1 })
+    setBusy(null)
+    if (error) return notify(error.message, 'neg')
+    await loadGames()
+  }
+
+  const resultText = (game: Game) => {
+    if (game.status === 'cancelled') return game.result === 'expired' ? 'Expired · wager refunded' : 'Cancelled · wager refunded'
+    if (game.status !== 'finished') return ''
+    if (!game.winner_id) return 'Draw · both wagers refunded'
+    return game.winner_id === profile.id ? 'You won' : `${game.opponent_username} won`
+  }
+
+  const overlay = (body: ReactNode) => panel && (
+    <div onClick={() => !busy && setPanel(null)} style={{ position: 'fixed', inset: 0, zIndex: 540, background: 'rgba(0,0,0,.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 15 }}>
+      <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 520, maxHeight: '92vh', overflowY: 'auto', borderRadius: 18, background: '#131313', border: '1px solid #383838', color: '#eee', padding: 16, boxShadow: '0 24px 80px rgba(0,0,0,.62)' }}>
+        {body}
+      </div>
+    </div>
+  )
+
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 7, marginBottom: 10, flexWrap: 'wrap' }}>
+        <button onClick={() => setPanel('quests')} style={{ flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #456b91', background: '#132238', color: '#9cc7ff', fontWeight: 800, cursor: 'pointer' }}>✓ Quests</button>
+        <button onClick={() => setPanel('shop')} style={{ flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #7a6231', background: '#2a2313', color: '#f3d17e', fontWeight: 800, cursor: 'pointer' }}>🛍 Aura Shop</button>
+        <button onClick={() => setPanel('games')} style={{ flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #674786', background: '#21152f', color: '#d5a8ff', fontWeight: 800, cursor: 'pointer' }}>🎮 Games</button>
+      </div>
+
+      {panel === 'quests' && overlay(
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+            <div style={{ flex: 1 }}><div style={{ fontSize: 20, fontWeight: 900 }}>Aura Quests</div><div style={{ fontSize: 10, color: '#777', marginTop: 3 }}>Small rewards for doing things that make Aura active. Progress comes from activity you already create.</div></div>
+            <button onClick={() => setPanel(null)} style={{ border: 0, background: 'transparent', color: '#777', fontSize: 22, cursor: 'pointer' }}>×</button>
+          </div>
+          {!questState && <div style={{ padding: 25, textAlign: 'center', color: '#666' }}>Loading quests...</div>}
+          {questState && <>
+            {([['Daily', questState.daily], ['Weekly', questState.weekly]] as [string, Quest[]][]).map(([label, quests]) => (
+              <div key={label} style={{ marginBottom: 15 }}>
+                <div style={{ fontSize: 11, fontWeight: 900, color: '#888', textTransform: 'uppercase', letterSpacing: .8, marginBottom: 7 }}>{label}</div>
+                {quests.map(q => {
+                  const pct = Math.min(100, (q.progress / Math.max(1, q.target)) * 100)
+                  return <div key={q.key} style={{ padding: 11, borderRadius: 12, background: '#1b1b1b', border: `1px solid ${q.claimed ? '#31563a' : q.completed ? '#6f612c' : '#303030'}`, marginBottom: 7 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 800, fontSize: 13 }}>{q.title}</div>
+                        <div style={{ color: '#888', fontSize: 10, marginTop: 2 }}>{q.description}</div>
+                      </div>
+                      <div style={{ color: '#8ab8ff', fontWeight: 900, fontSize: 12 }}>+{q.reward}</div>
+                    </div>
+                    <div style={{ height: 5, background: '#292929', borderRadius: 99, overflow: 'hidden', marginTop: 8 }}><div style={{ width: `${pct}%`, height: '100%', background: q.completed ? '#79a86e' : '#557da6' }} /></div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 7 }}>
+                      <div style={{ flex: 1, color: '#666', fontSize: 9 }}>{q.progress}/{q.target}</div>
+                      <button onClick={() => claimQuest(q)} disabled={!q.completed || q.claimed || !!busy} style={{ padding: '6px 9px', borderRadius: 8, border: 0, background: q.claimed ? '#1d3523' : q.completed ? '#3c6e47' : '#292929', color: q.claimed ? '#7bc286' : q.completed ? '#fff' : '#666', fontWeight: 800, cursor: q.completed && !q.claimed ? 'pointer' : 'default' }}>{q.claimed ? 'Claimed' : q.completed ? 'Claim Aura' : 'Not yet'}</button>
+                    </div>
+                  </div>
+                })}
+              </div>
+            ))}
+            <div style={{ fontSize: 9, color: '#5f5f5f', lineHeight: 1.45 }}>Maximum quest rewards are intentionally small so Quests encourage activity without becoming the main source of Aura.</div>
+          </>}
+        </>
+      )}
+
+      {panel === 'shop' && overlay(
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+            <div style={{ flex: 1 }}><div style={{ fontSize: 20, fontWeight: 900 }}>Aura Shop</div><div style={{ fontSize: 10, color: '#8c7b57', marginTop: 3 }}>Every Aura spent here goes into this week’s top-post prize.</div></div>
+            <button onClick={() => setPanel(null)} style={{ border: 0, background: 'transparent', color: '#777', fontSize: 22, cursor: 'pointer' }}>×</button>
+          </div>
+          <div style={{ padding: '9px 11px', borderRadius: 11, background: '#211d12', border: '1px solid #594c2a', marginBottom: 11, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ flex: 1, fontSize: 10, color: '#b6a77c' }}>Current weekly top-post pool</div>
+            <div style={{ fontSize: 17, fontWeight: 900, color: '#f3cf73' }}>{Number(weeklyPool).toLocaleString()} Aura</div>
+          </div>
+          {!citizen && <div style={{ padding: 10, borderRadius: 10, marginBottom: 10, background: '#2b1c15', border: '1px solid #704330', color: '#d9a784', fontSize: 10 }}>You can buy items now, but customize an Aura citizen before equipping them.</div>}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 8 }}>
+            {SHOP.map(item => {
+              const owned = inventory.has(item.key)
+              const equipped = citizen?.cosmetics?.[item.category] === item.key
+              const canBuy = Number(profile.aura || 0) >= item.price
+              return <div key={item.key} style={{ padding: 11, borderRadius: 13, background: '#1b1b1b', border: `1px solid ${equipped ? '#7e6a32' : '#303030'}` }}>
+                <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}><div style={{ fontSize: 25 }}>{item.icon}</div><div style={{ flex: 1 }}><div style={{ fontWeight: 900, fontSize: 13 }}>{item.name}</div><div style={{ color: '#777', fontSize: 9 }}>{item.description}</div></div></div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 9 }}>
+                  <div style={{ flex: 1, color: '#edca72', fontWeight: 900, fontSize: 11 }}>{item.price.toLocaleString()} Aura</div>
+                  {!owned && <button onClick={() => buyItem(item)} disabled={!!busy || !canBuy} style={{ padding: '6px 9px', borderRadius: 8, border: 0, background: canBuy ? '#765f25' : '#29261e', color: canBuy ? '#fff0bb' : '#5d594b', fontWeight: 800, cursor: canBuy ? 'pointer' : 'default' }}>Buy</button>}
+                  {owned && !equipped && <button onClick={() => equipItem(item)} disabled={!!busy || !citizen} style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid #4e6990', background: '#17243a', color: '#9dc3f5', fontWeight: 800, cursor: citizen ? 'pointer' : 'default' }}>Equip</button>}
+                  {equipped && <button onClick={() => unequip(item.category)} disabled={!!busy} style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid #5d5132', background: '#2c2617', color: '#e8cf89', fontWeight: 800, cursor: 'pointer' }}>Equipped</button>}
+                </div>
+              </div>
+            })}
+          </div>
+        </>
+      )}
+
+      {panel === 'games' && overlay(
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+            <div style={{ flex: 1 }}><div style={{ fontSize: 20, fontWeight: 900 }}>Aura Games</div><div style={{ fontSize: 10, color: '#777', marginTop: 3 }}>Play friends for Aura. Wagers are 1–100. Winner gets 95% of the pot; 5% goes to the weekly post pool.</div></div>
+            <button onClick={() => setPanel(null)} style={{ border: 0, background: 'transparent', color: '#777', fontSize: 22, cursor: 'pointer' }}>×</button>
+          </div>
+
+          <div style={{ padding: 12, borderRadius: 13, background: '#1b1720', border: '1px solid #453454', marginBottom: 13 }}>
+            <div style={{ fontWeight: 900, fontSize: 13, marginBottom: 8 }}>Challenge a friend</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 7 }}>
+              <select value={opponentId} onChange={e => setOpponentId(e.target.value)} style={{ padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }}>
+                <option value="">Choose friend...</option>
+                {friendProfiles.map(p => <option key={p.id} value={p.id}>{p.username}</option>)}
+              </select>
+              <select value={gameType} onChange={e => setGameType(e.target.value as 'rps' | 'ttt')} style={{ padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }}>
+                <option value="rps">RPS</option><option value="ttt">Tic Tac Toe</option>
+              </select>
+            </div>
+            <div style={{ display: 'flex', gap: 7, marginTop: 7 }}>
+              <input type="number" min="1" max="100" step="1" value={wager} onChange={e => setWager(e.target.value.replace(/[^0-9]/g,''))} placeholder="Wager" style={{ width: 105, padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }} />
+              {gameType === 'rps' && <select value={rpsMove} onChange={e => setRpsMove(e.target.value)} style={{ flex: 1, padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }}><option value="rock">✊ Rock</option><option value="paper">✋ Paper</option><option value="scissors">✌ Scissors</option></select>}
+              <button onClick={createGame} disabled={!!busy || !opponentId} style={{ marginLeft: 'auto', padding: '8px 11px', borderRadius: 9, border: 0, background: opponentId ? '#64408a' : '#302738', color: '#fff', fontWeight: 900, cursor: opponentId ? 'pointer' : 'default' }}>Challenge</button>
+            </div>
+            <div style={{ marginTop: 6, color: '#625c67', fontSize: 9 }}>Your wager is escrowed immediately. If they decline or the challenge expires, it is automatically refunded.</div>
+          </div>
+
+          <div style={{ fontSize: 11, fontWeight: 900, color: '#888', textTransform: 'uppercase', letterSpacing: .7, marginBottom: 7 }}>Your games</div>
+          {!games.length && <div style={{ padding: 20, borderRadius: 11, background: '#181818', textAlign: 'center', color: '#666', fontSize: 10 }}>No games yet.</div>}
+          {games.slice(0, 20).map(game => (
+            <div key={game.id} style={{ padding: 11, borderRadius: 13, marginBottom: 8, background: '#191919', border: `1px solid ${game.status === 'active' ? '#5d4380' : game.status === 'pending' ? '#51472e' : '#303030'}` }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <div style={{ fontSize: 22 }}>{game.game_type === 'rps' ? '✊' : '❎'}</div>
+                <div style={{ flex: 1 }}><div style={{ fontWeight: 900, fontSize: 13 }}>{game.game_type === 'rps' ? 'Rock Paper Scissors' : 'Tic Tac Toe'} vs {game.opponent_username}</div><div style={{ fontSize: 9, color: '#777', marginTop: 2 }}>{game.wager} Aura each · {game.status}</div></div>
+                {game.status === 'finished' || game.status === 'cancelled' ? <div style={{ fontSize: 10, fontWeight: 800, color: game.winner_id === profile.id ? '#79c285' : '#aaa' }}>{resultText(game)}</div> : null}
+              </div>
+
+              {game.game_type === 'rps' && game.status === 'pending' && game.role === 'opponent' && <div style={{ display: 'flex', gap: 7, marginTop: 9 }}>
+                <select value={acceptMoves[game.id] || 'rock'} onChange={e => setAcceptMoves(old => ({ ...old, [game.id]: e.target.value }))} style={{ flex: 1, padding: 8, borderRadius: 8, border: '1px solid #444', background: '#111', color: '#eee' }}><option value="rock">✊ Rock</option><option value="paper">✋ Paper</option><option value="scissors">✌ Scissors</option></select>
+                <button onClick={() => acceptGame(game)} style={{ padding: '7px 10px', borderRadius: 8, border: 0, background: '#426b49', color: '#fff', fontWeight: 800, cursor: 'pointer' }}>Play</button>
+                <button onClick={() => cancelGame(game, true)} style={{ padding: '7px 9px', borderRadius: 8, border: '1px solid #663838', background: 'transparent', color: '#d58d8d', fontWeight: 800, cursor: 'pointer' }}>Decline</button>
+              </div>}
+
+              {game.game_type === 'ttt' && game.status === 'pending' && game.role === 'opponent' && <div style={{ display: 'flex', gap: 7, marginTop: 9 }}><button onClick={() => acceptGame(game)} style={{ flex: 1, padding: '7px 10px', borderRadius: 8, border: 0, background: '#426b49', color: '#fff', fontWeight: 800, cursor: 'pointer' }}>Accept & escrow {game.wager}</button><button onClick={() => cancelGame(game, true)} style={{ padding: '7px 9px', borderRadius: 8, border: '1px solid #663838', background: 'transparent', color: '#d58d8d', fontWeight: 800, cursor: 'pointer' }}>Decline</button></div>}
+
+              {game.status === 'pending' && game.role === 'challenger' && <button onClick={() => cancelGame(game)} style={{ marginTop: 8, width: '100%', padding: '6px 9px', borderRadius: 8, border: '1px solid #4d4d4d', background: 'transparent', color: '#aaa', fontWeight: 700, cursor: 'pointer' }}>Cancel challenge & refund wager</button>}
+
+              {game.game_type === 'ttt' && game.status === 'active' && <div style={{ marginTop: 10 }}>
+                <div style={{ textAlign: 'center', fontSize: 10, color: game.your_turn ? '#d2adff' : '#777', marginBottom: 7 }}>{game.your_turn ? 'Your turn' : `Waiting for ${game.opponent_username}`}</div>
+                <div style={{ width: 210, maxWidth: '100%', margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 4 }}>
+                  {(game.board || Array(9).fill('')).map((cell, i) => <button key={i} onClick={() => playCell(game, i)} disabled={!game.your_turn || !!cell || !!busy} style={{ aspectRatio: '1', borderRadius: 9, border: '1px solid #48404f', background: '#111', color: cell === 'X' ? '#8bbcff' : '#e3a5ff', fontSize: 28, fontWeight: 900, cursor: game.your_turn && !cell ? 'pointer' : 'default' }}>{cell}</button>)}
+                </div>
+              </div>}
+
+              {game.game_type === 'rps' && game.status === 'finished' && <div style={{ marginTop: 7, textAlign: 'center', fontSize: 10, color: '#888' }}>You: {game.your_move || '—'} · {game.opponent_username}: {game.opponent_move || '—'}</div>}
+            </div>
+          ))}
+        </>
+      )}
+    </>
+  )
+}

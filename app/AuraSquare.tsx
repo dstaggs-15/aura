@@ -4,10 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { supabase } from '@/lib/supabase'
 import type { Friendship, Profile } from '@/lib/types'
+import AuraTownFeatures, { type TownPanel } from './AuraTownFeatures'
 
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
-type Citizen = { user_id: string; drawing: Stroke[]; phrases: string[]; updated_at: string }
+type Citizen = { user_id: string; drawing: Stroke[]; phrases: string[]; cosmetics?: Record<string, string | null>; updated_at: string }
+type FriendStreak = { friend_low: string; friend_high: string; streak_count: number; best_streak: number; last_interaction_date: string | null }
 type SquareStory = {
   id: number
   user_id: string
@@ -134,6 +136,13 @@ const tier = (aura: number) => aura >= 2000
       : aura < 0
         ? { icon: '', label: 'Clown', scale: .96, glow: '#ef4444', clown: true }
         : { icon: '', label: 'Citizen', scale: 1, glow: '#666', clown: false }
+
+const streakBadge = (days: number) => days >= 30 ? '💎' : days >= 14 ? '💫' : days >= 7 ? '🔥' : days >= 3 ? '🤝' : days > 0 ? '•' : ''
+const nameplateStyle = (cosmetics?: Record<string, string | null>) => cosmetics?.nameplate === 'nameplate_legend'
+  ? { background: 'linear-gradient(90deg,rgba(70,31,106,.95),rgba(177,124,31,.95))', color: '#fff3b0', border: '1px solid #e6b84a' }
+  : cosmetics?.nameplate === 'nameplate_gold'
+    ? { background: 'rgba(239,194,76,.94)', color: '#2d2308', border: '1px solid #9a7620' }
+    : { background: 'rgba(255,255,255,.84)', color: '#111', border: '1px solid transparent' }
 
 function ClownFace() {
   return (
@@ -268,7 +277,7 @@ function TownBackdrop({ giftCount = 0 }: { giftCount?: number }) {
   )
 }
 
-function AuraBody({ drawing = [], size = 64, clown = false }: { drawing?: Stroke[]; size?: number; clown?: boolean }) {
+function AuraBody({ drawing = [], size = 64, clown = false, cosmetics = {} }: { drawing?: Stroke[]; size?: number; clown?: boolean; cosmetics?: Record<string, string | null> }) {
   return (
     <svg viewBox="0 0 100 140" width={size} height={size * 1.4} aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
       <circle cx="50" cy="20" r="16" fill="#080808" />
@@ -283,6 +292,14 @@ function AuraBody({ drawing = [], size = 64, clown = false }: { drawing?: Stroke
           strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
       ))}
       {clown && <ClownFace />}
+      {cosmetics.hat === 'hat_beanie' && <g pointerEvents="none">
+        <path d="M34 16 Q50 1 66 16 L64 21 Q50 14 36 21 Z" fill="#2563eb" stroke="#183e7c" strokeWidth="2" />
+        <rect x="34" y="15" width="32" height="7" rx="3.5" fill="#3b82f6" stroke="#183e7c" strokeWidth="1.5" />
+      </g>}
+      {cosmetics.hat === 'hat_halo' && <g pointerEvents="none">
+        <ellipse cx="50" cy="-1" rx="19" ry="5" fill="none" stroke="#facc15" strokeWidth="4" />
+        <ellipse cx="50" cy="-1" rx="19" ry="5" fill="none" stroke="#fff3a3" strokeWidth="1.3" />
+      </g>}
     </svg>
   )
 }
@@ -336,6 +353,8 @@ export default function AuraSquare({
   const [giftAmount, setGiftAmount] = useState('')
   const [giftBusy, setGiftBusy] = useState(false)
   const [openedGift, setOpenedGift] = useState<{ amount: number; sender_username: string } | null>(null)
+  const [townPanel, setTownPanel] = useState<TownPanel>(null)
+  const [friendStreaks, setFriendStreaks] = useState<FriendStreak[]>([])
 
   const squareRef = useRef<HTMLDivElement>(null)
   const drawRef = useRef<SVGSVGElement>(null)
@@ -348,6 +367,14 @@ export default function AuraSquare({
   const roomRef = useRef<any>(null)
   const wanderCursorRef = useRef(0)
   const storyInputRef = useRef<HTMLInputElement>(null)
+  const joystickBaseRef = useRef<HTMLDivElement>(null)
+  const joystickKnobRef = useRef<HTMLDivElement>(null)
+  const joystickPointerRef = useRef<number | null>(null)
+  const joystickVectorRef = useRef<Point>({ x: 0, y: 0 })
+  const joystickFrameRef = useRef<number | null>(null)
+  const joystickLastFrameRef = useRef(0)
+  const joystickLastBroadcastRef = useRef(0)
+  const positionsRef = useRef<Record<string, Point>>({})
 
   const friendIds = useMemo(() => {
     const ids = new Set<string>()
@@ -359,6 +386,14 @@ export default function AuraSquare({
   }, [friendships, profile.id])
 
   const citizenMap = useMemo(() => new Map(citizens.map(c => [c.user_id, c])), [citizens])
+  const squareProfiles = useMemo(() => profiles.filter(p => citizenMap.has(p.id)), [profiles, citizenMap])
+  const hasCitizen = citizenMap.has(profile.id)
+  const squareOnlineCount = Array.from(online).filter(id => citizenMap.has(id)).length
+  const friendStreakById = useMemo(() => {
+    const map = new Map<string, FriendStreak>()
+    friendStreaks.forEach(s => map.set(s.friend_low === profile.id ? s.friend_high : s.friend_low, s))
+    return map
+  }, [friendStreaks, profile.id])
   const activeStories = useMemo(() => stories.filter(s => new Date(s.expires_at).getTime() > storyNow), [stories, storyNow])
   const storyMap = useMemo(() => {
     const map = new Map<string, SquareStory>()
@@ -371,6 +406,7 @@ export default function AuraSquare({
   const myStory = storyMap.get(profile.id) || null
   const unread = letters.filter(l => l.recipient_id === profile.id && !l.opened_at)
   const selected = profiles.find(p => p.id === selectedId) || null
+  const selectedStreak = selected ? friendStreakById.get(selected.id) || null : null
   const openStoryOwner = openStory ? profiles.find(p => p.id === openStory.user_id) || null : null
   const unopenedChristmasGifts = giftState?.received.filter(g => !g.opened_at) || []
   const christmasGiftCount = unopenedChristmasGifts.length
@@ -389,18 +425,21 @@ export default function AuraSquare({
   }
 
   const load = async () => {
-    const [cs, ls, ss] = await Promise.all([
+    const [cs, ls, ss, fs] = await Promise.all([
       supabase.from('aura_citizens').select('*').order('updated_at', { ascending: false }),
       supabase.from('aura_letters').select('id,sender_id,recipient_id,body,reply_to_id,opened_at,created_at')
         .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`).order('created_at', { ascending: false }).limit(120),
       supabase.from('square_stories').select('id,user_id,image_path,caption,aura,created_at,expires_at')
         .gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(200),
+      supabase.from('friend_streaks').select('friend_low,friend_high,streak_count,best_streak,last_interaction_date'),
     ])
     if (cs.error) console.warn('Aura Square citizens:', cs.error.message)
     if (ls.error) console.warn('Aura Square letters:', ls.error.message)
     if (ss.error) console.warn('Aura Square stories:', ss.error.message)
+    if (fs.error) console.warn('Aura friend streaks:', fs.error.message)
     if (cs.data) setCitizens(cs.data as Citizen[])
     if (ls.data) setLetters(ls.data as Letter[])
+    if (fs.data) setFriendStreaks(fs.data as FriendStreak[])
 
     const rows = (ss.data || []) as SquareStory[]
     setStories(rows)
@@ -438,6 +477,7 @@ export default function AuraSquare({
   }, [profile.id])
 
   useEffect(() => { onUnreadChange?.(unread.length) }, [unread.length, onUnreadChange])
+  useEffect(() => { positionsRef.current = positions }, [positions])
 
   useEffect(() => {
     loadChristmasGifts()
@@ -457,12 +497,12 @@ export default function AuraSquare({
   useEffect(() => {
     setPositions(old => {
       const next = { ...old }
-      profiles.forEach((p, index) => {
-        if (!next[p.id]) next[p.id] = spreadPosition(p.id, index, profiles.length)
+      squareProfiles.forEach((p, index) => {
+        if (!next[p.id]) next[p.id] = spreadPosition(p.id, index, squareProfiles.length)
       })
       return next
     })
-  }, [profiles])
+  }, [squareProfiles])
 
   useEffect(() => {
     const room = supabase.channel('aura-square-room-v227', { config: { presence: { key: profile.id } } })
@@ -490,14 +530,16 @@ export default function AuraSquare({
   useEffect(() => {
     const wander = window.setInterval(() => {
       setPositions(old => {
-        if (!profiles.length) return old
+        const wanderers = squareProfiles.filter(p => p.id !== profile.id)
+        if (!wanderers.length) return old
         const next = { ...old }
-        const moveCount = Math.max(1, Math.ceil(profiles.length / 6))
+        const moveCount = Math.max(1, Math.ceil(wanderers.length / 6))
         for (let stepIndex = 0; stepIndex < moveCount; stepIndex++) {
-          const profileIndex = (wanderCursorRef.current + stepIndex) % profiles.length
-          const p = profiles[profileIndex]
-          const current = next[p.id] || spreadPosition(p.id, profileIndex, profiles.length)
-          const home = spreadPosition(p.id, profileIndex, profiles.length)
+          const profileIndex = (wanderCursorRef.current + stepIndex) % wanderers.length
+          const p = wanderers[profileIndex]
+          const squareIndex = squareProfiles.findIndex(x => x.id === p.id)
+          const current = next[p.id] || spreadPosition(p.id, Math.max(0, squareIndex), squareProfiles.length)
+          const home = spreadPosition(p.id, Math.max(0, squareIndex), squareProfiles.length)
           let candidate = current
 
           for (let attempt = 0; attempt < 8; attempt++) {
@@ -517,13 +559,13 @@ export default function AuraSquare({
 
           next[p.id] = candidate
         }
-        wanderCursorRef.current = (wanderCursorRef.current + moveCount) % profiles.length
+        wanderCursorRef.current = (wanderCursorRef.current + moveCount) % wanderers.length
         return next
       })
     }, 1850)
     const talk = window.setInterval(() => setSpeechTick(v => v + 1), 9000)
     return () => { window.clearInterval(wander); window.clearInterval(talk) }
-  }, [profiles])
+  }, [squareProfiles, profile.id])
 
   useEffect(() => {
     if (!initialRecipientId || !friendIds.has(initialRecipientId)) return
@@ -534,6 +576,7 @@ export default function AuraSquare({
   }, [initialRecipientId, friendIds, onRecipientHandled])
 
   const moveMe = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!hasCitizen) return
     if (!squareRef.current || e.target !== e.currentTarget) return
     const r = squareRef.current.getBoundingClientRect()
     const requested = { x: clamp((e.clientX - r.left) / r.width * 100, 6, 94), y: clamp((e.clientY - r.top) / r.height * 100, 20, 82) }
@@ -546,6 +589,97 @@ export default function AuraSquare({
     setPositions(old => ({ ...old, [profile.id]: p }))
     roomRef.current?.send({ type: 'broadcast', event: 'move', payload: { user_id: profile.id, ...p } })
   }
+
+  const broadcastMyPosition = (position?: Point) => {
+    if (!hasCitizen) return
+    const p = position || positionsRef.current[profile.id]
+    if (!p) return
+    roomRef.current?.send({ type: 'broadcast', event: 'move', payload: { user_id: profile.id, ...p } })
+  }
+
+  const updateJoystickVector = (clientX: number, clientY: number) => {
+    const base = joystickBaseRef.current
+    if (!base) return
+    const r = base.getBoundingClientRect()
+    const dx = clientX - (r.left + r.width / 2)
+    const dy = clientY - (r.top + r.height / 2)
+    const max = Math.max(1, r.width * .32)
+    const dist = Math.hypot(dx, dy)
+    const scale = dist > max ? max / dist : 1
+    const x = dx * scale
+    const y = dy * scale
+    joystickVectorRef.current = { x: x / max, y: y / max }
+    if (joystickKnobRef.current) joystickKnobRef.current.style.transform = `translate(${x}px,${y}px)`
+  }
+
+  const runJoystick = (time: number) => {
+    if (joystickPointerRef.current === null) {
+      joystickFrameRef.current = null
+      return
+    }
+    const previous = joystickLastFrameRef.current || time
+    const dt = Math.min(.05, Math.max(0, (time - previous) / 1000))
+    joystickLastFrameRef.current = time
+    const vector = joystickVectorRef.current
+    const magnitude = Math.min(1, Math.hypot(vector.x, vector.y))
+
+    if (magnitude > .08) {
+      setPositions(old => {
+        const current = old[profile.id] || spreadPosition(profile.id, Math.max(0, squareProfiles.findIndex(p => p.id === profile.id)), squareProfiles.length)
+        const speed = 9.2
+        const proposed = {
+          x: clamp(current.x + vector.x * speed * dt, 6, 94),
+          y: clamp(current.y + vector.y * speed * dt, 20, 82),
+        }
+        const nextPos = hasRoom(proposed, old, profile.id, 6.8) ? proposed : current
+        const next = { ...old, [profile.id]: nextPos }
+        positionsRef.current = next
+        return next
+      })
+
+      if (time - joystickLastBroadcastRef.current >= 3000) {
+        joystickLastBroadcastRef.current = time
+        window.setTimeout(() => broadcastMyPosition(), 0)
+      }
+    }
+
+    joystickFrameRef.current = window.requestAnimationFrame(runJoystick)
+  }
+
+  const startJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!hasCitizen || joystickPointerRef.current !== null) return
+    e.preventDefault()
+    e.stopPropagation()
+    joystickPointerRef.current = e.pointerId
+    joystickLastFrameRef.current = performance.now()
+    joystickLastBroadcastRef.current = performance.now()
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
+    updateJoystickVector(e.clientX, e.clientY)
+    joystickFrameRef.current = window.requestAnimationFrame(runJoystick)
+  }
+
+  const moveJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (joystickPointerRef.current !== e.pointerId) return
+    e.preventDefault()
+    e.stopPropagation()
+    updateJoystickVector(e.clientX, e.clientY)
+  }
+
+  const stopJoystick = (e?: ReactPointerEvent<HTMLDivElement>) => {
+    if (e && joystickPointerRef.current !== e.pointerId) return
+    if (e) { e.preventDefault(); e.stopPropagation() }
+    joystickPointerRef.current = null
+    joystickVectorRef.current = { x: 0, y: 0 }
+    joystickLastFrameRef.current = 0
+    if (joystickFrameRef.current !== null) window.cancelAnimationFrame(joystickFrameRef.current)
+    joystickFrameRef.current = null
+    if (joystickKnobRef.current) joystickKnobRef.current.style.transform = 'translate(0px,0px)'
+    broadcastMyPosition()
+  }
+
+  useEffect(() => () => {
+    if (joystickFrameRef.current !== null) window.cancelAnimationFrame(joystickFrameRef.current)
+  }, [])
 
   const startCustomize = () => {
     const me = citizenMap.get(profile.id)
@@ -814,6 +948,9 @@ export default function AuraSquare({
           75%{transform:translateY(-2px) rotate(-.4deg)}
         }
         @keyframes auraTalk227 { 0%,100%{transform:translate(-50%,0)} 50%{transform:translate(-50%,-2px)} }
+        @keyframes auraFloat228 { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-9px)} }
+        @keyframes auraSparkle228 { 0%,100%{opacity:.25;transform:translateY(5px) scale(.7)} 50%{opacity:1;transform:translateY(-4px) scale(1)} }
+        @keyframes auraFire228 { 0%,100%{opacity:.55;transform:translateY(3px) scale(.8)} 50%{opacity:1;transform:translateY(-5px) scale(1.1)} }
         @media(max-width:620px){
           .aura-custom-grid-227{grid-template-columns:1fr!important}
           .aura-draw-canvas-227{width:min(100%,390px)!important}
@@ -823,19 +960,30 @@ export default function AuraSquare({
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
         <div style={{ flex: 1, minWidth: 190 }}>
           <div style={{ fontSize: 20, fontWeight: 800 }}>Aura Square</div>
-          <div style={{ fontSize: 11, color: '#777', marginTop: 2 }}>The town square for the citizens of Aura. Tap the plaza to move your Aura.</div>
+          <div style={{ fontSize: 11, color: '#777', marginTop: 2 }}>Customize to become a citizen, then use the on-screen stick or tap the plaza to move around.</div>
         </div>
         {christmasGiftSeasonVisible && <button onClick={() => { setShowGiftPanel(true); setMode('square') }} style={{ position: 'relative', padding: '8px 11px', borderRadius: 9, border: '1px solid #c2413a', background: '#2a1717', color: '#ffb4ac', fontWeight: 800, cursor: 'pointer' }}>
           🎁 Christmas Gifts
           {christmasGiftCount > 0 && <span style={{ position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, borderRadius: 99, background: '#ef4444', color: '#fff', border: '2px solid #0d0d0d', fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{christmasGiftCount}</span>}
         </button>}
-        <button onClick={() => { setShowStoryComposer(true); setMode('square') }} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #eab308', background: myStory ? '#3c3215' : '#1d1a10', color: '#f5cf55', fontWeight: 800, cursor: 'pointer' }}>{myStory ? 'Replace Square Post' : 'Post in Square'}</button>
+        {hasCitizen && <button onClick={() => { setShowStoryComposer(true); setMode('square') }} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #eab308', background: myStory ? '#3c3215' : '#1d1a10', color: '#f5cf55', fontWeight: 800, cursor: 'pointer' }}>{myStory ? 'Replace Square Post' : 'Post in Square'}</button>}
         <button onClick={startCustomize} style={{ padding: '8px 11px', borderRadius: 9, border: '1px solid #3b82f6', background: mode === 'customize' ? '#1e3a5f' : '#161616', color: '#8ab8ff', fontWeight: 700, cursor: 'pointer' }}>Customize</button>
         <button onClick={() => setMode(mode === 'letters' ? 'square' : 'letters')} style={{ position: 'relative', padding: '8px 11px', borderRadius: 9, border: '1px solid #444', background: mode === 'letters' ? '#242424' : '#161616', color: '#ddd', fontWeight: 700, cursor: 'pointer' }}>
           Letters
           {unread.length > 0 && <span style={{ position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, borderRadius: 99, background: '#ef4444', color: '#fff', border: '2px solid #0d0d0d', fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unread.length}</span>}
         </button>
       </div>
+
+      <AuraTownFeatures
+        panel={townPanel}
+        setPanel={setTownPanel}
+        profile={profile}
+        profiles={profiles}
+        friendships={friendships}
+        citizen={citizenMap.get(profile.id) || null}
+        onRefresh={load}
+        notify={notify}
+      />
 
       {mode === 'square' && (
         <div ref={squareRef} onPointerDown={moveMe} style={{
@@ -844,16 +992,30 @@ export default function AuraSquare({
           cursor: 'crosshair', userSelect: 'none',
         }}>
           <TownBackdrop giftCount={christmasGiftCount} />
+          <button
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => { e.stopPropagation(); setTownPanel('shop') }}
+            style={{ position: 'absolute', right: '5%', top: '27%', zIndex: 14, padding: '4px 7px', borderRadius: 7, border: '1px solid #6d5530', background: 'rgba(255,244,214,.88)', color: '#5a431c', fontSize: 8, fontWeight: 900, cursor: 'pointer', boxShadow: '0 2px 5px rgba(0,0,0,.16)' }}>
+            🛍 Enter Aura Shop
+          </button>
           {christmasGiftSeasonVisible && <button
             onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); setShowGiftPanel(true) }}
             style={{ position: 'absolute', left: '5%', bottom: 6, zIndex: 180, maxWidth: 145, padding: '6px 9px', borderRadius: 10, border: '2px solid #f3d28b', background: 'rgba(49,77,48,.94)', color: '#fff4cf', boxShadow: '0 4px 10px rgba(0,0,0,.22)', fontSize: 9, fontWeight: 900, cursor: 'pointer' }}>
             🎁 {christmasGiftCount > 0 ? `${christmasGiftCount} gift${christmasGiftCount === 1 ? '' : 's'} for you` : giftState?.can_gift ? 'Put a gift under the tree' : 'Christmas gifts'}
           </button>}
-          <div style={{ position: 'absolute', left: 12, top: 12, zIndex: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.78)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{online.size} here now · {profiles.length} citizens · {activeStories.length} square posts</div>
-          {profiles.map((p, i) => {
-            const pos = positions[p.id] || spreadPosition(p.id, i, profiles.length)
+          <div style={{ position: 'absolute', left: 12, top: 12, zIndex: 12, padding: '5px 8px', borderRadius: 9, background: 'rgba(255,255,255,.78)', color: '#394333', fontSize: 9, fontWeight: 800 }}>{squareOnlineCount} here now · {squareProfiles.length} citizens · {activeStories.filter(s => citizenMap.has(s.user_id)).length} square posts</div>
+          {!hasCitizen && <div onPointerDown={e => e.stopPropagation()} style={{ position: 'absolute', left: '50%', top: '55%', transform: 'translate(-50%,-50%)', zIndex: 230, width: 'min(88%,360px)', padding: 18, borderRadius: 17, background: 'rgba(15,15,15,.94)', border: '1px solid #555', color: '#eee', textAlign: 'center', boxShadow: '0 18px 45px rgba(0,0,0,.42)' }}>
+            <div style={{ fontSize: 26, marginBottom: 6 }}>✏️</div>
+            <div style={{ fontWeight: 900, fontSize: 17 }}>Create your Aura to enter the Square</div>
+            <div style={{ color: '#888', fontSize: 10, lineHeight: 1.45, marginTop: 6 }}>Only people who customize a citizen appear here now. This keeps inactive/default stickmen from crowding Aura Town Square.</div>
+            <button onClick={startCustomize} style={{ marginTop: 12, padding: '9px 14px', borderRadius: 10, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 900, cursor: 'pointer' }}>Customize my Aura</button>
+          </div>}
+          {squareProfiles.map((p, i) => {
+            const pos = positions[p.id] || spreadPosition(p.id, i, squareProfiles.length)
             const citizen = citizenMap.get(p.id), t = tier(Number(p.aura))
+            const cosmetics = citizen?.cosmetics || {}
+            const friendStreak = friendStreakById.get(p.id)
             const story = storyMap.get(p.id)
             const sayings = citizen?.phrases || [], saying = !story && sayings.length ? sayings[(speechTick + i) % sayings.length] : ''
             return (
@@ -871,15 +1033,17 @@ export default function AuraSquare({
                     : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 9, background: '#efe6c9', color: '#8a6d20', fontSize: 19 }}>▧</div>}
                   <span style={{ position: 'absolute', right: 1, bottom: 1, minWidth: 16, height: 16, borderRadius: 99, background: '#111', color: '#fff', fontSize: 7, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 3px' }}>12h</span>
                 </div>}
-                {saying && <div style={{ position: 'absolute', left: '50%', bottom: '100%', width: 145, marginBottom: 4, transform: 'translateX(-50%)', padding: '6px 8px', borderRadius: '10px 10px 10px 3px', background: 'rgba(255,255,255,.94)', border: '1px solid rgba(0,0,0,.14)', color: '#222', fontSize: 9, overflowWrap: 'anywhere', animation: 'auraTalk227 2.4s ease-in-out infinite' }}>{saying}</div>}
-                <div style={{ position: 'relative', transform: `scale(${t.scale})`, transformOrigin: 'bottom center', animation: `auraHop227 ${1.35 + (i % 6) * .1}s ease-in-out infinite` }}>
+                {saying && <div style={{ position: 'absolute', left: '50%', bottom: '100%', width: 145, marginBottom: 4, transform: 'translateX(-50%)', padding: '6px 8px', borderRadius: '10px 10px 10px 3px', background: cosmetics.bubble === 'bubble_blue' ? 'rgba(219,234,254,.97)' : 'rgba(255,255,255,.94)', border: cosmetics.bubble === 'bubble_blue' ? '1px solid #60a5fa' : '1px solid rgba(0,0,0,.14)', color: cosmetics.bubble === 'bubble_blue' ? '#153e75' : '#222', fontSize: 9, overflowWrap: 'anywhere', animation: 'auraTalk227 2.4s ease-in-out infinite' }}>{saying}</div>}
+                <div style={{ position: 'relative', transform: `scale(${t.scale})`, transformOrigin: 'bottom center', animation: cosmetics.walk === 'walk_float' ? `auraFloat228 ${1.7 + (i % 4) * .12}s ease-in-out infinite` : `auraHop227 ${1.35 + (i % 6) * .1}s ease-in-out infinite` }}>
+                  {cosmetics.trail === 'trail_sparkle' && <div style={{ position: 'absolute', left: -14, right: -14, bottom: 5, height: 25, pointerEvents: 'none' }}>{['✦','·','✧','✦'].map((s,n) => <span key={n} style={{ position: 'absolute', left: `${n * 28}%`, bottom: n % 2 ? 0 : 8, color: '#facc15', fontSize: 12, animation: `auraSparkle228 ${1 + n * .12}s ease-in-out infinite` }}>{s}</span>)}</div>}
+                  {cosmetics.trail === 'trail_fire' && <div style={{ position: 'absolute', left: 4, right: 4, bottom: -2, display: 'flex', justifyContent: 'space-around', pointerEvents: 'none' }}>{['🔥','🔥','🔥'].map((s,n) => <span key={n} style={{ fontSize: 12, animation: `auraFire228 ${.8 + n * .11}s ease-in-out infinite` }}>{s}</span>)}</div>}
                   <div style={{ position: 'absolute', inset: '26% 10% 2%', borderRadius: '50%', boxShadow: `0 0 14px 3px ${t.glow}66` }} />
-                  <AuraBody drawing={citizen?.drawing || []} size={58} clown={t.clown} />
+                  <AuraBody drawing={citizen?.drawing || []} size={58} clown={t.clown} cosmetics={cosmetics} />
                   {online.has(p.id) && <span style={{ position: 'absolute', top: 2, right: 2, width: 9, height: 9, borderRadius: '50%', background: '#22c55e', border: '2px solid #fff' }} />}
                   {t.icon && <span style={{ position: 'absolute', top: -13, left: '50%', transform: 'translateX(-50%)', fontSize: 17 }}>{t.icon}</span>}
                 </div>
-                <div style={{ marginTop: -5, padding: '2px 5px', borderRadius: 7, background: 'rgba(255,255,255,.84)', boxShadow: '0 1px 4px rgba(0,0,0,.14)' }}>
-                  <div style={{ maxWidth: 94, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 9, fontWeight: 900, color: '#111' }}>{p.username}</div>
+                <div style={{ marginTop: -5, padding: '2px 5px', borderRadius: 7, ...nameplateStyle(cosmetics), boxShadow: '0 1px 4px rgba(0,0,0,.14)' }}>
+                  <div style={{ maxWidth: 104, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 9, fontWeight: 900, color: 'inherit' }}>{p.username} {friendStreak ? streakBadge(friendStreak.streak_count) : ''}</div>
                   <div style={{ fontSize: 8, fontWeight: 800, color: Number(p.aura) >= 0 ? '#245fb0' : '#b52c2c' }}>{fmtAura(Number(p.aura))} aura</div>
                 </div>
               </button>
@@ -888,11 +1052,24 @@ export default function AuraSquare({
           {delivery && <div style={{
             position: 'absolute', left: `${delivery.moving ? delivery.to.x : delivery.from.x}%`, top: `${delivery.moving ? delivery.to.y : delivery.from.y}%`,
             transform: 'translate(-50%,-50%)', transition: 'left 1.5s cubic-bezier(.2,.8,.2,1),top 1.5s cubic-bezier(.2,.8,.2,1)', zIndex: 190, pointerEvents: 'none',
-          }}><div style={{ position: 'relative', animation: 'auraHop227 .55s ease-in-out infinite' }}><AuraBody drawing={citizenMap.get(profile.id)?.drawing || []} size={43} clown={Number(profile.aura) < 0} /><span style={{ position: 'absolute', right: -10, top: 34, fontSize: 21 }}>✉️</span></div></div>}
+          }}><div style={{ position: 'relative', animation: 'auraHop227 .55s ease-in-out infinite' }}><AuraBody drawing={citizenMap.get(profile.id)?.drawing || []} size={43} clown={Number(profile.aura) < 0} cosmetics={citizenMap.get(profile.id)?.cosmetics || {}} /><span style={{ position: 'absolute', right: -10, top: 34, fontSize: 21 }}>✉️</span></div></div>}
+          {hasCitizen && !selected && <div
+            ref={joystickBaseRef}
+            onPointerDown={startJoystick}
+            onPointerMove={moveJoystick}
+            onPointerUp={stopJoystick}
+            onPointerCancel={stopJoystick}
+            onLostPointerCapture={stopJoystick}
+            onContextMenu={e => e.preventDefault()}
+            style={{ position: 'absolute', right: 16, bottom: 16, zIndex: 205, width: 92, height: 92, borderRadius: '50%', background: 'rgba(20,20,20,.58)', border: '2px solid rgba(255,255,255,.52)', boxShadow: '0 7px 20px rgba(0,0,0,.25),inset 0 0 0 8px rgba(255,255,255,.06)', touchAction: 'none', cursor: 'grab', userSelect: 'none' }}>
+              <div style={{ position: 'absolute', left: '50%', top: '50%', width: 42, height: 42, marginLeft: -21, marginTop: -21, borderRadius: '50%', border: '1px solid rgba(255,255,255,.18)', background: 'rgba(255,255,255,.08)' }} />
+              <div ref={joystickKnobRef} style={{ position: 'absolute', left: '50%', top: '50%', width: 34, height: 34, marginLeft: -17, marginTop: -17, borderRadius: '50%', background: 'linear-gradient(#f2f2f2,#aaa)', border: '2px solid #666', boxShadow: '0 3px 7px rgba(0,0,0,.35)', pointerEvents: 'none', willChange: 'transform' }} />
+              <div style={{ position: 'absolute', left: 0, right: 0, bottom: -17, color: 'rgba(255,255,255,.8)', textAlign: 'center', fontSize: 8, fontWeight: 800, textShadow: '0 1px 3px #000' }}>MOVE</div>
+            </div>}
           {selected && <div onPointerDown={e => e.stopPropagation()} style={{ position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 220, padding: 12, borderRadius: 15, background: 'rgba(17,17,17,.96)', border: '1px solid #444', color: '#eee', boxShadow: '0 12px 30px rgba(0,0,0,.35)' }}>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <div style={{ width: 44, height: 60, borderRadius: 9, background: '#d9d2bc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><AuraBody drawing={citizenMap.get(selected.id)?.drawing || []} size={32} clown={Number(selected.aura) < 0} /></div>
-              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 800, fontSize: 14 }}>{selected.username} {tier(Number(selected.aura)).icon}</div><div style={{ fontSize: 10, color: '#999' }}>{fmtAura(Number(selected.aura))} aura · {tier(Number(selected.aura)).label}</div></div>
+              <div style={{ width: 44, height: 60, borderRadius: 9, background: '#d9d2bc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><AuraBody drawing={citizenMap.get(selected.id)?.drawing || []} size={32} clown={Number(selected.aura) < 0} cosmetics={citizenMap.get(selected.id)?.cosmetics || {}} /></div>
+              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 800, fontSize: 14 }}>{selected.username} {tier(Number(selected.aura)).icon}</div><div style={{ fontSize: 10, color: '#999' }}>{fmtAura(Number(selected.aura))} aura · {tier(Number(selected.aura)).label}</div>{selectedStreak && <div style={{ fontSize: 9, color: '#f0b84d', marginTop: 3 }}>{streakBadge(selectedStreak.streak_count)} {selectedStreak.streak_count}-day friend streak · best {selectedStreak.best_streak}</div>}</div>
               <button onClick={() => setSelectedId(null)} style={{ border: 0, background: 'transparent', color: '#aaa', fontSize: 20, cursor: 'pointer' }}>×</button>
             </div>
             {selected.id !== profile.id && <div style={{ display: 'flex', gap: 7, marginTop: 9, flexWrap: 'wrap' }}>
