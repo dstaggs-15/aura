@@ -3,6 +3,9 @@
 alter table public.notifications
   add column if not exists game_id bigint references public.square_games(id) on delete set null;
 
+alter table public.notifications
+  add column if not exists push_sent_at timestamptz;
+
 create index if not exists notifications_user_game_unread_idx
   on public.notifications(user_id, read_at, created_at desc)
   where type in ('game_challenge','game_turn');
