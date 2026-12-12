@@ -200,20 +200,27 @@ const CommentInput = memo(({ postId, profile, profiles, onSubmit, parentCommentI
 })
 CommentInput.displayName = 'CommentInput'
 
-const renderText = (text: string, color = '#ccc') => {
-  const parts = text.split(/(@[^\s@]+)/g)
+const normalizeHashtag = (tag: string) => tag.replace(/^#/, '').trim().toLowerCase()
+const hasHashtag = (text: string, tag: string) => {
+  const wanted = normalizeHashtag(tag)
+  if (!wanted) return false
+  const found = text.match(/#[\p{L}\p{N}_]+/gu) || []
+  return found.some(value => normalizeHashtag(value) === wanted)
+}
+const renderText = (text: string, color = '#ccc', onHashtag?: (tag: string) => void) => {
+  const parts = text.split(/(#[\p{L}\p{N}_]+|@[^\s@#]+)/gu)
   return (
     <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color, unicodeBidi: 'plaintext', textAlign: 'left' } as any}>
-      {parts.map((part, i) =>
-        part.startsWith('@')
-          ? <span key={i} style={{ color: S.blue, fontWeight: 600 }}>{part}</span>
-          : part
-      )}
+      {parts.map((part, i) => {
+        if (part.startsWith('@')) return <span key={i} style={{ color: S.blue, fontWeight: 600 }}>{part}</span>
+        if (part.startsWith('#') && onHashtag) return <button key={i} type="button" onClick={e => { e.stopPropagation(); onHashtag(part) }} style={{ display: 'inline', padding: 0, border: 0, background: 'transparent', color: '#60a5fa', font: 'inherit', fontWeight: 700, cursor: 'pointer' }}>{part}</button>
+        return part
+      })}
     </p>
   )
 }
 
-const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount, isCommentsOpen, tags, calloutTargetIds, commentVotes, postVotes, onVote, onCommentVote, onOpenProfile, onToggleComments, onComment, onEdit, onLoadVotes }: {
+const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount, isCommentsOpen, tags, calloutTargetIds, commentVotes, postVotes, onVote, onCommentVote, onOpenProfile, onToggleComments, onComment, onEdit, onLoadVotes, onHashtag }: {
   post: any; profile: any; profiles: any[]; myVote: number | undefined;
   comments: any[]; commentCount: number; isCommentsOpen: boolean; tags: string[]; calloutTargetIds: string[]; commentVotes: Record<number, number>; postVotes: any[];
   onVote: (postId: number, val: number) => void; onCommentVote: (commentId: number, val: number) => void;
@@ -222,6 +229,7 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
   onComment: (postId: number, text: string, parentCommentId?: number | null) => Promise<boolean>;
   onEdit: (postId: number, text: string) => Promise<boolean>;
   onLoadVotes: (postId: number) => Promise<void>;
+  onHashtag: (tag: string) => void;
 }) => {
   const owner = profiles.find((p: any) => p.id === post.user_id)
   if (!owner) return null
@@ -274,7 +282,7 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
                 <button onClick={() => setEditingPost(false)} style={{ padding: '5px 11px', borderRadius: 7, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 11, cursor: 'pointer' }}>Cancel</button>
               </div>
             </div>
-          ) : renderText(post.text)}
+          ) : renderText(post.text, '#ccc', onHashtag)}
           {calloutTargets.length > 0 && (
             <div style={{ marginTop: 9, padding: '7px 10px', borderRadius: 9, background: post.callout_sentiment === 'good' ? '#12351d' : S.redDim, border: `1px solid ${post.callout_sentiment === 'good' ? '#205f34' : S.red}`, fontSize: 11, fontWeight: 700, color: post.callout_sentiment === 'good' ? '#98e8ae' : '#ffb4b4' }}>
               {post.callout_sentiment === 'good' ? '🙂 GOOD CALLOUT' : '😡 BAD CALLOUT'} → {calloutTargets.map((u: any) => `@${u.username}`).join(', ')} split all Aura from this post
@@ -524,6 +532,8 @@ export default function Home() {
   const [friendships, setFriendships] = useState<Friendship[]>([])
   const [pushEnabled, setPushEnabled] = useState(false)
   const [pushBusy, setPushBusy] = useState(false)
+  const [activeHashtag, setActiveHashtag] = useState<string | null>(null)
+  const [unreadGameNotifications, setUnreadGameNotifications] = useState(0)
   const toastTimer = useRef<any>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const postImageRef = useRef<HTMLInputElement>(null)
@@ -655,6 +665,44 @@ export default function Home() {
       if (realtimeReloadTimer.current) clearTimeout(realtimeReloadTimer.current)
       supabase.removeChannel(channel)
     }
+  }, [profile?.id])
+
+  useEffect(() => {
+    if (!profile?.id) return
+
+    const loadUnreadGameNotifications = async () => {
+      const { count, error } = await supabase.from('notifications')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', profile.id)
+        .in('type', ['game_challenge', 'game_turn'])
+        .is('read_at', null)
+      if (!error) setUnreadGameNotifications(count || 0)
+    }
+
+    const handleGameNotification = async (payload: any) => {
+      const row = payload?.new
+      if (!row || row.user_id !== profile.id || !['game_challenge', 'game_turn'].includes(row.type)) return
+      await loadUnreadGameNotifications()
+      notify(String(row.message || 'You have a new game alert.'), 'pos')
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
+        try {
+          const registration = await navigator.serviceWorker.ready
+          await registration.showNotification(row.type === 'game_challenge' ? 'Aura game challenge' : 'Your turn in Aura', {
+            body: String(row.message || ''),
+            tag: `aura-game-${row.id}`,
+            data: { url: '/' },
+          })
+        } catch {}
+      }
+    }
+
+    loadUnreadGameNotifications()
+    const notificationChannel = supabase.channel(`aura-game-alerts-${profile.id}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${profile.id}` }, handleGameNotification)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications', filter: `user_id=eq.${profile.id}` }, loadUnreadGameNotifications)
+      .subscribe()
+
+    return () => { supabase.removeChannel(notificationChannel) }
   }, [profile?.id])
 
   useEffect(() => {
@@ -1038,6 +1086,7 @@ export default function Home() {
   const friendProfiles = profiles.filter(p => acceptedFriendIds.has(p.id))
   const sorted = [...posts]
     .filter(p => filter === 'friends' ? acceptedFriendIds.has(p.user_id) : true)
+    .filter(p => activeHashtag ? hasHashtag(p.text, activeHashtag) : true)
     .sort((a, b) => filter === 'trending' ? b.aura - a.aura : new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 
   const getBadges = (p: any) => {
@@ -1272,7 +1321,7 @@ export default function Home() {
         {TABS.map(t => (
           <button key={t} onClick={() => setTab(t)} style={{ position: 'relative', minWidth: 0, padding: '12px 5px', fontSize: 12, fontWeight: tab === t ? 700 : 500, color: tab === t ? S.text : S.text3, background: tab === t ? S.card2 : 'transparent', border: 'none', borderBottom: tab === t ? `2px solid ${S.blue}` : '2px solid transparent', cursor: 'pointer', whiteSpace: 'normal', lineHeight: 1.15 }}>
             {t === 'square' ? 'Aura Square' : t === 'announcements' ? 'Announcements' : t.charAt(0).toUpperCase() + t.slice(1)}
-            {t === 'square' && unreadLetters > 0 && <span style={{ position: 'absolute', top: 6, right: 7, minWidth: 17, height: 17, padding: '0 4px', borderRadius: 99, background: S.red, color: '#fff', border: `2px solid ${S.card}`, fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unreadLetters}</span>}
+            {t === 'square' && (unreadLetters + unreadGameNotifications) > 0 && <span style={{ position: 'absolute', top: 6, right: 7, minWidth: 17, height: 17, padding: '0 4px', borderRadius: 99, background: S.red, color: '#fff', border: `2px solid ${S.card}`, fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unreadLetters + unreadGameNotifications}</span>}
             {t === 'announcements' && bigUpdate228Read === false && <span aria-label="Unread update" style={{ position: 'absolute', top: 7, right: 8, width: 10, height: 10, borderRadius: '50%', background: S.red, border: `2px solid ${S.card}`, boxShadow: '0 0 0 1px rgba(239,68,68,.25)' }} />}
           </button>
         ))}
@@ -1382,6 +1431,10 @@ export default function Home() {
               <span style={{ fontSize: 14, color: S.text3 }}>what happened today? 🔥</span>
             </button>
           )}
+          {activeHashtag && <Card style={{ padding: '10px 12px', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 9, border: '1px solid #315c8f', background: '#101d2b' }}>
+            <div style={{ flex: 1 }}><div style={{ color: '#78b7ff', fontWeight: 900, fontSize: 13 }}>#{activeHashtag}</div><div style={{ color: S.text3, fontSize: 10, marginTop: 2 }}>{sorted.length} matching post{sorted.length === 1 ? '' : 's'}</div></div>
+            <button onClick={() => { setActiveHashtag(null); setVisibleFeedPosts(40) }} style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid #34577e', background: 'transparent', color: '#8cc2ff', fontWeight: 800, cursor: 'pointer' }}>Clear hashtag</button>
+          </Card>}
           <div style={{ display: 'flex', gap: 7, marginBottom: 14 }}>
             {['recent', 'trending', 'friends'].map(f => (
               <button key={f} onClick={() => { setFilter(f); setVisibleFeedPosts(40) }} style={{ padding: '6px 16px', borderRadius: 20, fontSize: 12, fontWeight: 500, border: `1px solid ${filter === f ? S.blue : S.border2}`, background: filter === f ? S.blueDim : 'transparent', color: filter === f ? S.blue : S.text2, cursor: 'pointer' }}>
@@ -1395,7 +1448,8 @@ export default function Home() {
               comments={comments[p.id] || []} commentCount={commentCounts[p.id] || 0}
               isCommentsOpen={openComments[p.id] || false} tags={postTags[p.id] || []} calloutTargetIds={postCalloutTargets[p.id] || []} commentVotes={commentVotes} postVotes={allPostVotes.filter(v => v.post_id === p.id)}
               onVote={handleVote} onCommentVote={handleCommentVote} onOpenProfile={setModalProfile}
-              onToggleComments={handleToggleComments} onComment={handleComment} onEdit={handleEditPost} onLoadVotes={loadVotesForPost} />
+              onToggleComments={handleToggleComments} onComment={handleComment} onEdit={handleEditPost} onLoadVotes={loadVotesForPost}
+              onHashtag={tag => { setActiveHashtag(normalizeHashtag(tag)); setFilter('recent'); setVisibleFeedPosts(40); setTab('feed'); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
           ))}
           {visibleFeedPosts < sorted.length && (
             <button onClick={() => setVisibleFeedPosts(n => n + 40)}
