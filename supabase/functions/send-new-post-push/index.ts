@@ -27,7 +27,7 @@ Deno.serve(async req => {
     const { data: { user }, error: userError } = await caller.auth.getUser()
     if (userError || !user) return new Response('Unauthorized', { status: 401, headers: cors })
 
-    const { post_id, announcement, reply_comment_id } = await req.json()
+    const { post_id, announcement, reply_comment_id, game_notification_id } = await req.json()
 
     if (announcement) {
       if (user.id !== '47001ee1-c4b8-4661-9657-016e9e6299ff') {
@@ -83,6 +83,66 @@ Deno.serve(async req => {
 
       return Response.json({ ok: true, sent, announcement: savedAnnouncement }, { headers: cors })
     }
+    if (game_notification_id) {
+      const { data: gameNotification } = await admin.from('notifications')
+        .select('id,user_id,actor_id,type,game_id,message')
+        .eq('id', game_notification_id)
+        .single()
+
+      if (
+        !gameNotification
+        || gameNotification.actor_id !== user.id
+        || !['game_challenge', 'game_turn'].includes(gameNotification.type)
+        || !gameNotification.game_id
+      ) {
+        return new Response('Forbidden', { status: 403, headers: cors })
+      }
+
+      const { data: actor } = await admin.from('profiles')
+        .select('username,is_member')
+        .eq('id', user.id)
+        .single()
+
+      const { data: recipient } = await admin.from('profiles')
+        .select('id,is_member')
+        .eq('id', gameNotification.user_id)
+        .single()
+
+      if (!actor?.is_member || !recipient?.is_member) {
+        return new Response('Forbidden', { status: 403, headers: cors })
+      }
+
+      const { data: subscriptions } = await admin.from('push_subscriptions')
+        .select('id,user_id,endpoint,p256dh,auth')
+        .eq('user_id', gameNotification.user_id)
+
+      webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC, VAPID_PRIVATE)
+
+      let sent = 0
+      await Promise.all((subscriptions || []).map(async sub => {
+        try {
+          await webpush.sendNotification(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+            JSON.stringify({
+              title: gameNotification.type === 'game_challenge' ? '🎮 Aura game challenge' : '🎮 Your turn in Aura',
+              body: String(gameNotification.message).slice(0, 160),
+              url: '/',
+              tag: `game-${gameNotification.id}`,
+            }),
+            { TTL: 3600, urgency: 'high' },
+          )
+          sent++
+        } catch (err) {
+          const status = Number((err as any)?.statusCode || 0)
+          if (status === 404 || status === 410) {
+            await admin.from('push_subscriptions').delete().eq('id', sub.id)
+          }
+        }
+      }))
+
+      return Response.json({ ok: true, sent }, { headers: cors })
+    }
+
     if (reply_comment_id) {
       const { data: reply } = await admin.from('comments')
         .select('id,user_id,text,post_id,parent_comment_id')
@@ -149,7 +209,7 @@ Deno.serve(async req => {
     }
 
     const { data: post } = await admin.from('posts')
-      .select('id,user_id,text,visibility,profiles!posts_user_id_fkey(username,is_member)')
+      .select('id,user_id,text,profiles!posts_user_id_fkey(username,is_member)')
       .eq('id', post_id)
       .single()
 
@@ -163,23 +223,7 @@ Deno.serve(async req => {
       .eq('notify_new_posts', true)
       .neq('id', user.id)
 
-    let recipientIds = (recipients || []).map(r => r.id)
-
-    // BIG UPDATE227: friends-only posts must never fan out to nonfriends.
-    if (post.visibility === 'friends') {
-      const { data: friendships } = await admin.from('friendships')
-        .select('requester_id,addressee_id')
-        .eq('status', 'accepted')
-        .or(`requester_id.eq.${user.id},addressee_id.eq.${user.id}`)
-
-      const friendIds = new Set<string>()
-      for (const friendship of friendships || []) {
-        if (friendship.requester_id === user.id) friendIds.add(friendship.addressee_id)
-        if (friendship.addressee_id === user.id) friendIds.add(friendship.requester_id)
-      }
-      recipientIds = recipientIds.filter(id => friendIds.has(id))
-    }
-
+    const recipientIds = (recipients || []).map(r => r.id)
     if (!recipientIds.length) return Response.json({ ok: true, sent: 0 }, { headers: cors })
 
     const { data: alreadySent } = await admin.from('notifications')
