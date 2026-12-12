@@ -99,6 +99,7 @@ export default function AuraTownFeatures({
   const [wager, setWager] = useState('5')
   const [rpsMove, setRpsMove] = useState('rock')
   const [acceptMoves, setAcceptMoves] = useState<Record<number, string>>({})
+  const [unreadGameAlerts, setUnreadGameAlerts] = useState(0)
 
   const friendIds = useMemo(() => {
     const ids = new Set<string>()
@@ -134,6 +135,39 @@ export default function AuraTownFeatures({
     if (error) return console.warn('Aura Square games:', error.message)
     setGames((data || []) as Game[])
   }
+
+  const loadUnreadGameAlerts = async () => {
+    const { count, error } = await supabase.from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', profile.id)
+      .in('type', ['game_challenge', 'game_turn'])
+      .is('read_at', null)
+    if (!error) setUnreadGameAlerts(count || 0)
+  }
+
+  const openGames = async () => {
+    setPanel('games')
+    if (unreadGameAlerts > 0) {
+      const { error } = await supabase.from('notifications')
+        .update({ read_at: new Date().toISOString() })
+        .eq('user_id', profile.id)
+        .in('type', ['game_challenge', 'game_turn'])
+        .is('read_at', null)
+      if (!error) setUnreadGameAlerts(0)
+    }
+  }
+
+  const sendGamePush = async (notificationId: number | null | undefined) => {
+    if (!notificationId) return
+    const { error } = await supabase.functions.invoke('send-new-post-push', {
+      body: { game_notification_id: notificationId },
+    })
+    if (error) console.warn('Game push:', error.message)
+  }
+
+  useEffect(() => {
+    loadUnreadGameAlerts()
+  }, [profile.id])
 
   useEffect(() => {
     if (panel === 'quests') loadQuests()
@@ -203,7 +237,7 @@ export default function AuraTownFeatures({
     if (busy) return
 
     setBusy('create-game')
-    const { error } = await supabase.rpc('create_square_game', {
+    const { data, error } = await supabase.rpc('create_square_game', {
       p_opponent_id: opponentId,
       p_game_type: gameType,
       p_wager: amount,
@@ -211,6 +245,7 @@ export default function AuraTownFeatures({
     })
     setBusy(null)
     if (error) return notify(error.message, 'neg')
+    sendGamePush(Number((data as any)?.notification_id || 0))
 
     notify('Challenge sent. Your wager is held until they answer.', 'pos')
     setOpponentId('')
@@ -220,12 +255,13 @@ export default function AuraTownFeatures({
   const acceptGame = async (game: Game) => {
     if (busy) return
     setBusy(`accept-${game.id}`)
-    const { error } = await supabase.rpc('accept_square_game', {
+    const { data, error } = await supabase.rpc('accept_square_game', {
       p_game_id: game.id,
       p_move: game.game_type === 'rps' ? (acceptMoves[game.id] || 'rock') : null,
     })
     setBusy(null)
     if (error) return notify(error.message, 'neg')
+    sendGamePush(Number((data as any)?.notification_id || 0))
     await loadGames()
   }
 
@@ -243,9 +279,10 @@ export default function AuraTownFeatures({
   const playCell = async (game: Game, index: number) => {
     if (busy || !game.your_turn || game.board?.[index]) return
     setBusy(`cell-${game.id}`)
-    const { error } = await supabase.rpc('play_ttt_move', { p_game_id: game.id, p_cell: index + 1 })
+    const { data, error } = await supabase.rpc('play_ttt_move', { p_game_id: game.id, p_cell: index + 1 })
     setBusy(null)
     if (error) return notify(error.message, 'neg')
+    sendGamePush(Number((data as any)?.notification_id || 0))
     await loadGames()
   }
 
@@ -269,7 +306,10 @@ export default function AuraTownFeatures({
       <div style={{ display: 'flex', gap: 7, marginBottom: 10, flexWrap: 'wrap' }}>
         <button onClick={() => setPanel('quests')} style={{ flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #456b91', background: '#132238', color: '#9cc7ff', fontWeight: 800, cursor: 'pointer' }}>✓ Quests</button>
         <button onClick={() => setPanel('shop')} style={{ flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #7a6231', background: '#2a2313', color: '#f3d17e', fontWeight: 800, cursor: 'pointer' }}>🛍 Aura Shop</button>
-        <button onClick={() => setPanel('games')} style={{ flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #674786', background: '#21152f', color: '#d5a8ff', fontWeight: 800, cursor: 'pointer' }}>🎮 Games</button>
+        <button onClick={openGames} style={{ position: 'relative', flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #674786', background: '#21152f', color: '#d5a8ff', fontWeight: 800, cursor: 'pointer' }}>
+          🎮 Games
+          {unreadGameAlerts > 0 && <span style={{ position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, padding: '0 4px', borderRadius: 99, background: '#ef4444', color: '#fff', border: '2px solid #0d0d0d', fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unreadGameAlerts}</span>}
+        </button>
       </div>
 
       {panel === 'quests' && overlay(
