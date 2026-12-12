@@ -1878,7 +1878,8 @@ export default function Home() {
                 comments={comments[p.id] || []} commentCount={commentCounts[p.id] || 0}
                 isCommentsOpen={openComments[p.id] || false} tags={postTags[p.id] || []} calloutTargetIds={postCalloutTargets[p.id] || []} commentVotes={commentVotes} postVotes={allPostVotes.filter(v => v.post_id === p.id)}
                 onVote={handleVote} onCommentVote={handleCommentVote} onOpenProfile={setModalProfile}
-                onToggleComments={handleToggleComments} onComment={handleComment} onEdit={handleEditPost} onLoadVotes={loadVotesForPost} />
+                onToggleComments={handleToggleComments} onComment={handleComment} onEdit={handleEditPost} onLoadVotes={loadVotesForPost}
+                onHashtag={tag => { setActiveHashtag(normalizeHashtag(tag)); setFilter('recent'); setVisibleFeedPosts(40); setTab('feed'); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
             ))
           }
         </>}
