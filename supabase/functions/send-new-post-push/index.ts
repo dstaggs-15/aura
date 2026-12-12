@@ -85,7 +85,7 @@ Deno.serve(async req => {
     }
     if (game_notification_id) {
       const { data: gameNotification } = await admin.from('notifications')
-        .select('id,user_id,actor_id,type,game_id,message')
+        .select('id,user_id,actor_id,type,game_id,message,push_sent_at')
         .eq('id', game_notification_id)
         .single()
 
@@ -110,6 +110,22 @@ Deno.serve(async req => {
 
       if (!actor?.is_member || !recipient?.is_member) {
         return new Response('Forbidden', { status: 403, headers: cors })
+      }
+
+      if (gameNotification.push_sent_at) {
+        return Response.json({ ok: true, sent: 0, duplicate: true }, { headers: cors })
+      }
+
+      const { data: claimedPush, error: claimError } = await admin.from('notifications')
+        .update({ push_sent_at: new Date().toISOString() })
+        .eq('id', gameNotification.id)
+        .is('push_sent_at', null)
+        .select('id')
+        .maybeSingle()
+
+      if (claimError) throw claimError
+      if (!claimedPush) {
+        return Response.json({ ok: true, sent: 0, duplicate: true }, { headers: cors })
       }
 
       const { data: subscriptions } = await admin.from('push_subscriptions')
