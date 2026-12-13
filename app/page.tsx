@@ -534,6 +534,16 @@ export default function Home() {
   const [friendships, setFriendships] = useState<Friendship[]>([])
   const [pushEnabled, setPushEnabled] = useState(false)
   const [pushBusy, setPushBusy] = useState(false)
+  const [securityOpen, setSecurityOpen] = useState(false)
+  const [securityRows, setSecurityRows] = useState<any[]>([])
+  const [securityError, setSecurityError] = useState('')
+  const openSecurity = async () => {
+    setSecurityOpen(true)
+    setSecurityError('')
+    const {data,error} = await supabase.from('aura_security_checks').select('checked_at,findings').order('checked_at',{ascending:false}).limit(24)
+    if(error) setSecurityError(error.message)
+    else setSecurityRows(data || [])
+  }
   const [showPushReminder, setShowPushReminder] = useState(false)
   const [secondPushReminder, setSecondPushReminder] = useState(false)
   const [reminderBusy, setReminderBusy] = useState(false)
@@ -1169,6 +1179,18 @@ export default function Home() {
         <div style={{ position: 'fixed', top: 16, left: '50%', zIndex: 999, pointerEvents: 'none', transform: 'translateX(-50%)', animation: 'toastIn .2s ease', background: toast.type === 'pos' ? S.blue : toast.type === 'neg' ? S.red : '#222', color: '#fff', padding: '9px 20px', borderRadius: 99, fontSize: 13, fontWeight: 500, whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'center', maxWidth: 'calc(100vw - 24px)' }}>{toast.msg}</div>
       )}
 
+      {isFounder(profile) && <button onClick={openSecurity} style={{position:'fixed',right:12,bottom:100,zIndex:80,background:S.card,color:S.text,border:'1px solid '+S.border2,borderRadius:10,padding:8}}>Security</button>}
+      {isFounder(profile) && securityOpen && <div role="dialog" aria-modal="true" style={{position:'fixed',inset:0,zIndex:950,background:S.bg,padding:20,overflowY:'auto'}}>
+        <button onClick={()=>setSecurityOpen(false)}>Close</button>
+        <h2>Aura security checks</h2>
+        <p>Automatic integrity checks every 30 minutes. Findings are not proof of abuse.</p>
+        <button onClick={openSecurity}>Refresh</button>
+        {securityError && <p>{securityError}</p>}
+        {securityRows.map((r,i)=><div key={i} style={{background:S.card,padding:12,marginTop:12,borderRadius:10}}>
+          <strong>{new Date(r.checked_at).toLocaleString()}</strong>
+          {Object.entries(r.findings || {}).map(([k,v])=><p key={k}>{k.replace(/_/g,' ')}: {String(v)}</p>)}
+        </div>)}
+      </div>}
       {showPushReminder && !showBigUpdate228 && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div role="dialog" aria-modal="true" aria-labelledby="push-reminder-title" style={{ width: '100%', maxWidth: 400, background: S.card, border: '1px solid '+S.border2, borderRadius: 20, padding: 22 }}>
