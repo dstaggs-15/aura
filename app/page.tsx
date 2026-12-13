@@ -1180,16 +1180,46 @@ export default function Home() {
       )}
 
       {isFounder(profile) && <button onClick={openSecurity} style={{position:'fixed',right:12,bottom:100,zIndex:80,background:S.card,color:S.text,border:'1px solid '+S.border2,borderRadius:10,padding:8}}>Security</button>}
-      {isFounder(profile) && securityOpen && <div role="dialog" aria-modal="true" style={{position:'fixed',inset:0,zIndex:950,background:S.bg,padding:20,overflowY:'auto'}}>
-        <button onClick={()=>setSecurityOpen(false)}>Close</button>
-        <h2>Aura security checks</h2>
-        <p>Automatic integrity checks every 30 minutes. Findings are not proof of abuse.</p>
-        <button onClick={openSecurity}>Refresh</button>
-        {securityError && <p>{securityError}</p>}
-        {securityRows.map((r,i)=><div key={i} style={{background:S.card,padding:12,marginTop:12,borderRadius:10}}>
-          <strong>{new Date(r.checked_at).toLocaleString()}</strong>
-          {Object.entries(r.findings || {}).map(([k,v])=><p key={k}>{k.replace(/_/g,' ')}: {String(v)}</p>)}
-        </div>)}
+      {isFounder(profile) && securityOpen && <div role="dialog" aria-modal="true" aria-label="Aura security" style={{position:'fixed',inset:0,zIndex:950,background:S.bg,color:S.text,padding:'max(20px, env(safe-area-inset-top)) 16px 32px',overflowY:'auto'}}>
+        <div style={{maxWidth:680,margin:'0 auto'}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}>
+            <h2 style={{fontSize:24,margin:0}}>Aura security</h2>
+            <button onClick={()=>setSecurityOpen(false)} style={{background:S.card2,color:S.text,border:'1px solid '+S.border2,borderRadius:10,padding:10}}>Close</button>
+          </div>
+          <p style={{color:'#aaa',lineHeight:1.5}}>A quick look at whether Aura's recorded scores and balances add up. Checks run every 30 minutes.</p>
+          <button onClick={openSecurity} style={{background:S.blue,color:'#fff',border:0,borderRadius:10,padding:'10px 16px'}}>Refresh reports</button>
+          {securityError ? <p role="alert" style={{color:'#fca5a5'}}>Could not load reports. Try refreshing.</p> : !securityRows.length ? <p>Loading reports, or no reports available yet.</p> : (() => {
+            const latest=securityRows[0]
+            const checks=[
+              {key:'balance_mismatches',label:'Aura balances',detail:'Accounts whose balance differs from their latest ledger entry.'},
+              {key:'post_score_mismatches',label:'Post scores',detail:'Posts whose score differs from recorded votes.'},
+              {key:'comment_score_mismatches',label:'Comment scores',detail:'Comments whose score differs from recorded votes.'},
+              {key:'duplicate_checkins',label:'Historical check-ins',detail:'Account/day groups with multiple recorded rewards. Includes older records; not proof of cheating.'}
+            ]
+            const values=checks.map(x=>latest.findings?.[x.key])
+            const complete=values.every(v=>typeof v==='number')
+            const flagged=values.some(v=>typeof v==='number'&&v>0)
+            return <>
+              <div style={{background:S.card,border:'1px solid '+S.border2,borderRadius:14,padding:16,marginTop:16}}>
+                <strong style={{fontSize:20,color:!complete?'#aaa':flagged?'#fbbf24':'#4ade80'}}>{!complete?'Report incomplete':flagged?'Some records need review':'No discrepancies found'}</strong>
+                <p style={{color:'#aaa',fontSize:13,marginBottom:0}}>Last check: {new Date(latest.checked_at).toLocaleString()}</p>
+              </div>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:10,marginTop:12}}>
+                {checks.map(x=>{const v=latest.findings?.[x.key];return <div key={x.key} style={{background:S.card,border:'1px solid '+S.border2,borderRadius:12,padding:14}}>
+                  <div style={{fontWeight:600,fontSize:14}}>{x.label}</div>
+                  <div style={{fontSize:30,fontWeight:700,color:typeof v!=='number'?'#aaa':v===0?'#4ade80':'#fbbf24'}}>{typeof v==='number'?v:'—'}</div>
+                  <div style={{fontSize:12,color:'#bbb',lineHeight:1.5}}>{x.detail}</div>
+                </div>})}
+              </div>
+              <p style={{fontSize:13,color:'#aaa',lineHeight:1.6}}>A flag means a record needs checking, not that someone hacked Aura. These checks do not detect every attack or monitor activity outside the app.</p>
+              <h3>Recent reports</h3>
+              {securityRows.map((r,i)=><details key={i} style={{background:S.card,border:'1px solid '+S.border2,padding:12,marginTop:8,borderRadius:10}}>
+                <summary style={{cursor:'pointer',lineHeight:1.5}}>{new Date(r.checked_at).toLocaleString()} · {Object.values(r.findings||{}).some(v=>typeof v==='number'&&v>0)?'Review needed':'No flags recorded'}</summary>
+                {checks.map(x=><div key={x.key} style={{display:'flex',justifyContent:'space-between',gap:10,padding:'8px 0',borderBottom:'1px solid '+S.border}}><span>{x.label}</span><strong>{String(r.findings?.[x.key]??'Not checked')}</strong></div>)}
+              </details>)}
+            </>
+          })()}
+        </div>
       </div>}
       {showPushReminder && !showBigUpdate228 && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
