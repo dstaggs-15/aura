@@ -51,6 +51,7 @@ const S = {
 }
 const BIG_UPDATE228_KEY = 'BIG_UPDATE228'
 const PUSH_REMINDER_KEY = 'PUSH_REMINDER_20261212'
+const PUSH_REMINDER_SECOND_KEY = 'PUSH_REMINDER_SECOND_20261212'
 
 const PROFILE_THEME_CARDS: any = {
   clean: ['#161616','#1e1e1e'],
@@ -534,6 +535,7 @@ export default function Home() {
   const [pushEnabled, setPushEnabled] = useState(false)
   const [pushBusy, setPushBusy] = useState(false)
   const [showPushReminder, setShowPushReminder] = useState(false)
+  const [secondPushReminder, setSecondPushReminder] = useState(false)
   const [reminderBusy, setReminderBusy] = useState(false)
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null)
   const [unreadGameNotifications, setUnreadGameNotifications] = useState(0)
@@ -588,8 +590,19 @@ export default function Home() {
   useEffect(() => {
     if (!profile?.id) return
     let cancelled = false
-    supabase.from('app_update_reads').select('update_key').eq('user_id', profile.id).eq('update_key', PUSH_REMINDER_KEY).maybeSingle().then(({ data, error }) => {
-      if (!cancelled && !error && !data) setShowPushReminder(true)
+    Promise.all([
+      supabase.from('app_update_reads').select('update_key').eq('user_id', profile.id).in('update_key', [PUSH_REMINDER_KEY, PUSH_REMINDER_SECOND_KEY]),
+      supabase.from('push_subscriptions').select('id', { count: 'exact', head: true }).eq('user_id', profile.id),
+    ]).then(([reads, subscriptions]) => {
+      if (cancelled || reads.error || subscriptions.error) return
+      const keys = new Set((reads.data || []).map(r => r.update_key))
+      if (!keys.has(PUSH_REMINDER_KEY)) {
+        setSecondPushReminder(false)
+        setShowPushReminder(true)
+      } else if (!keys.has(PUSH_REMINDER_SECOND_KEY) && !subscriptions.count) {
+        setSecondPushReminder(true)
+        setShowPushReminder(true)
+      }
     })
     return () => { cancelled = true }
   }, [profile?.id])
@@ -597,7 +610,7 @@ export default function Home() {
   const dismissPushReminder = async () => {
     if (!profile || reminderBusy) return
     setReminderBusy(true)
-    const { error } = await supabase.from('app_update_reads').insert({ user_id: profile.id, update_key: PUSH_REMINDER_KEY })
+    const { error } = await supabase.from('app_update_reads').insert({ user_id: profile.id, update_key: secondPushReminder ? PUSH_REMINDER_SECOND_KEY : PUSH_REMINDER_KEY })
     setReminderBusy(false)
     if (error && error.code !== '23505') { notify('Could not save reminder preference. Please try again.', 'neg'); return }
     setShowPushReminder(false)
@@ -1159,11 +1172,11 @@ export default function Home() {
       {showPushReminder && !showBigUpdate228 && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div role="dialog" aria-modal="true" aria-labelledby="push-reminder-title" style={{ width: '100%', maxWidth: 400, background: S.card, border: '1px solid '+S.border2, borderRadius: 20, padding: 22 }}>
-            <h2 id="push-reminder-title" style={{ fontSize: 22, marginBottom: 10 }}>Stay connected to Aura</h2>
+            <h2 id="push-reminder-title" style={{ fontSize: 22, marginBottom: 10 }}>{secondPushReminder ? 'cmon bruh I saw you reject notifications- but you need them on!' : 'Stay connected to Aura'}</h2>
             <p style={{ color: S.text2, fontSize: 14, lineHeight: 1.6, marginBottom: 16 }}>Enable push notifications so you don't miss new posts, game challenges, or when it's your turn to play.</p>
             <p style={{ color: S.text2, fontSize: 12, marginBottom: 16 }}>On iPhone, add Aura to your Home Screen and open it from there to enable notifications.</p>
-            <button disabled={pushBusy || reminderBusy || pushEnabled} onClick={enablePushNotifications} style={{ width: '100%', padding: 12, border: 0, borderRadius: 10, background: S.blue, color: '#fff', fontWeight: 700 }}>{pushEnabled ? 'Notifications enabled' : pushBusy ? 'Enabling...' : 'Enable notifications'}</button>
-            <button disabled={reminderBusy || pushBusy} onClick={dismissPushReminder} style={{ width: '100%', marginTop: 10, padding: 10, border: 0, background: 'transparent', color: S.text2, cursor: 'pointer' }}>{reminderBusy ? 'Saving...' : pushEnabled ? 'Done' : 'Not now'}</button>
+            <button disabled={pushBusy || reminderBusy || pushEnabled} onClick={enablePushNotifications} style={{ width: '100%', padding: 12, border: 0, borderRadius: 10, background: S.blue, color: '#fff', fontWeight: 700 }}>{pushEnabled ? 'Notifications enabled' : pushBusy ? 'Enabling...' : secondPushReminder ? 'Enable :)' : 'Enable notifications'}</button>
+            <button disabled={reminderBusy || pushBusy} onClick={dismissPushReminder} style={{ width: '100%', marginTop: 10, padding: 10, border: 0, background: 'transparent', color: S.text2, cursor: 'pointer' }}>{reminderBusy ? 'Saving...' : pushEnabled ? 'Done' : secondPushReminder ? 'don’t enable :(' : 'Not now'}</button>
           </div>
         </div>
       )}
