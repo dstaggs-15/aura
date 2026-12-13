@@ -536,6 +536,8 @@ export default function Home() {
   const [pushBusy, setPushBusy] = useState(false)
   const [securityOpen, setSecurityOpen] = useState(false)
   const [securityRows, setSecurityRows] = useState<any[]>([])
+  const [securityActivity, setSecurityActivity] = useState<any>(null)
+  const [securityActivityError, setSecurityActivityError] = useState(false)
   const [securityError, setSecurityError] = useState('')
   const openSecurity = async () => {
     setSecurityOpen(true)
@@ -543,6 +545,9 @@ export default function Home() {
     const {data,error} = await supabase.from('aura_security_checks').select('checked_at,findings').order('checked_at',{ascending:false}).limit(24)
     if(error) setSecurityError(error.message)
     else setSecurityRows(data || [])
+    const activity = await supabase.rpc('get_founder_security_activity')
+    setSecurityActivityError(!!activity.error)
+    setSecurityActivity(activity.error ? null : activity.data)
   }
   const [showPushReminder, setShowPushReminder] = useState(false)
   const [secondPushReminder, setSecondPushReminder] = useState(false)
@@ -1179,7 +1184,7 @@ export default function Home() {
         <div style={{ position: 'fixed', top: 16, left: '50%', zIndex: 999, pointerEvents: 'none', transform: 'translateX(-50%)', animation: 'toastIn .2s ease', background: toast.type === 'pos' ? S.blue : toast.type === 'neg' ? S.red : '#222', color: '#fff', padding: '9px 20px', borderRadius: 99, fontSize: 13, fontWeight: 500, whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'center', maxWidth: 'calc(100vw - 24px)' }}>{toast.msg}</div>
       )}
 
-      {isFounder(profile) && <button onClick={openSecurity} style={{position:'fixed',right:12,bottom:100,zIndex:80,background:S.card,color:S.text,border:'1px solid '+S.border2,borderRadius:10,padding:8}}>Security</button>}
+      
       {isFounder(profile) && securityOpen && <div role="dialog" aria-modal="true" aria-label="Aura security" style={{position:'fixed',inset:0,zIndex:950,background:S.bg,color:S.text,padding:'max(20px, env(safe-area-inset-top)) 16px 32px',overflowY:'auto'}}>
         <div style={{maxWidth:680,margin:'0 auto'}}>
           <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}>
@@ -1212,6 +1217,27 @@ export default function Home() {
                 </div>})}
               </div>
               <p style={{fontSize:13,color:'#aaa',lineHeight:1.6}}>A flag means a record needs checking, not that someone hacked Aura. These checks do not detect every attack or monitor activity outside the app.</p>
+              <h3>Live activity</h3>
+              {securityActivityError && <p>Activity report unavailable.</p>}
+              {securityActivity && <>
+                <p style={{color:'#aaa',fontSize:12}}>As of {new Date(securityActivity.as_of).toLocaleString()}</p>
+                {[
+                  ['New accounts (24 hours)','new_accounts_24h'],
+                  ['Vote events (24 hours)','votes_24h'],
+                  ['Quest claims (24 hours)','claims_24h'],
+                  ['Ledger transactions (24 hours)','ledger_entries_24h'],
+                  ['Duplicate check-in groups (7 days)','recent_duplicate_checkins']
+                ].map(([label,key])=><div key={key} style={{display:'flex',justifyContent:'space-between',padding:12,background:S.card,marginBottom:4,borderRadius:8}}><span>{label}</span><strong>{securityActivity[key]??'Unavailable'}</strong></div>)}
+                <h3>Voting activity — last 24 hours</h3>
+                <p style={{color:'#aaa',fontSize:13}}>Counts recorded vote events, including vote changes. High activity alone is not abuse.</p>
+                {(securityActivity.vote_activity||[]).map((r:any,i:number)=><div key={i} style={{display:'flex',justifyContent:'space-between',padding:10,borderBottom:'1px solid '+S.border}}><span>{r.username}</span><strong>{r.votes}</strong></div>)}
+                <h3>Administrative corrections — last 7 days</h3>
+                {!(securityActivity.recent_corrections||[]).length && <p>None recorded.</p>}
+                {(securityActivity.recent_corrections||[]).map((r:any,i:number)=><div key={i} style={{padding:10,background:S.card,marginBottom:4,borderRadius:8}}><strong>{r.username}: {r.amount>0?'+':''}{r.amount} Aura</strong><div style={{color:'#aaa',fontSize:12}}>{new Date(r.created_at).toLocaleString()}</div></div>)}
+                <h3>Balance discrepancies</h3>
+                {!(securityActivity.balance_flags||[]).length && <p>No mismatches found.</p>}
+                {(securityActivity.balance_flags||[]).map((r:any,i:number)=><p key={i}>{r.username}: balance {r.balance}, ledger {r.ledger_balance}</p>)}
+              </>}
               <h3>Recent reports</h3>
               {securityRows.map((r,i)=><details key={i} style={{background:S.card,border:'1px solid '+S.border2,padding:12,marginTop:8,borderRadius:10}}>
                 <summary style={{cursor:'pointer',lineHeight:1.5}}>{new Date(r.checked_at).toLocaleString()} · {Object.values(r.findings||{}).some(v=>typeof v==='number'&&v>0)?'Review needed':'No flags recorded'}</summary>
@@ -1859,6 +1885,7 @@ export default function Home() {
             </div>
           </Card>
 
+          {isFounder(profile) && <button onClick={openSecurity} style={{width:'100%',marginBottom:10,padding:12,borderRadius:10,background:S.card,color:S.text,border:'1px solid '+S.border2,fontWeight:600}}>Security dashboard</button>}
           {isFounder(profile) && (
             <div style={{ marginBottom: 10 }}>
               <button onClick={() => setShowAnnounce(v => !v)} style={{ width: '100%', padding: '10px 14px', borderRadius: 12, border: '1px solid #f59e0b66', background: showAnnounce ? '#2a1d0b' : 'transparent', color: '#fbbf24', fontSize: 13, fontWeight: 800, cursor: 'pointer' }}>
