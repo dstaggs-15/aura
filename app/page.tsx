@@ -1772,6 +1772,7 @@ export default function Home() {
 
         {tab === 'profile' && showHelp && <>
           {[
+            { title: 'The spirit of Aura', body: 'Earn Aura through genuine participation. Deliberately manipulating the economy or automating rewards goes against the spirit of the app.' },
             { title: '🔥 What is aura?', body: 'Your score on this site. Post something, people vote on it, your aura goes up or down. Simple.' },
             { title: '🗳️ Voting', body: 'Vote with presets including ±25, or type any whole-number vote from -100 to +100. Negative votes are free. Positive votes of +1 through +5 are free; above that, the cost is 1 aura per 10 vote power rounded up (so +25 costs 3 and +69 costs 7). Large votes of 50 or more still count toward anti-glaze limits.' },
             { title: '📣 Callouts', body: 'When making a post, turn on Call out, tag one or more people, and choose 🙂 Good or 😡 Bad. The called-out people split 100% of the Aura that post gains or loses. If voters push the post opposite your callout direction, the poster gets an equal false-callout penalty. If the vote swings back, that penalty adjusts back too.' },
