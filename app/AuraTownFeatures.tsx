@@ -58,6 +58,17 @@ type CitizenLite = {
   cosmetics?: Record<string, string | null>
 } | null
 
+const MOVES = ['rock', 'paper', 'scissors'] as const
+function MoveArt({move}: {move: string}) {
+  return <svg viewBox="0 0 64 64" width="54" height="54" aria-hidden="true" strokeLinejoin="round" strokeLinecap="round">
+    {move === 'rock' ? <><path d="M8 43 13 24 28 10 45 14 57 35 49 52 22 55Z" fill="#8494b2" stroke="#c4d0e7" strokeWidth="2"/><path d="m13 24 20 5 12-15M33 29l16 23M33 29 22 55" fill="none" stroke="#53647f" strokeWidth="2"/></> : move === 'paper' ? <><path d="M15 6h25l12 13v39H15Z" fill="#e8e3cd" stroke="#fff" strokeWidth="2"/><path d="M40 6v14h12M23 30h21M23 38h21M23 46h15" fill="none" stroke="#8d91a3" strokeWidth="2"/></> : move === 'scissors' ? <><path d="m25 39 26-32-9 34M39 39 13 7l9 34" fill="#b8c9e2" stroke="#e3edff" strokeWidth="2"/><circle cx="20" cy="48" r="10" fill="none" stroke="#c18cf0" strokeWidth="6"/><circle cx="44" cy="48" r="10" fill="none" stroke="#c18cf0" strokeWidth="6"/><circle cx="32" cy="34" r="3" fill="#555"/></> : <text x="32" y="44" textAnchor="middle" fill="#aaa" fontSize="36">?</text>}
+  </svg>
+}
+function MovePicker({value,onChange,disabled}: {value:string;onChange:(v:string)=>void;disabled:boolean}) {
+  return <div className="aura-moves">{MOVES.map(move => <button type="button" key={move} disabled={disabled} aria-pressed={value===move} onClick={()=>onChange(move)} className={'aura-move '+(value===move?'selected':'')}><MoveArt move={move}/><span>{move}</span></button>)}</div>
+}
+const winningCells = (board: string[]) => [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]].find(line=>board[line[0]] && line.every(i=>board[i]===board[line[0]])) || []
+
 const SHOP: ShopItem[] = [
   { key: 'bubble_blue', name: 'Blue Speech Bubble', category: 'bubble', price: 40, description: 'Changes your Square speech bubble.', icon: '💬' },
   { key: 'trail_sparkle', name: 'Sparkle Trail', category: 'trail', price: 75, description: 'Leaves sparkles behind your Aura.', icon: '✨' },
@@ -390,6 +401,20 @@ export default function AuraTownFeatures({
 
       {panel === 'games' && overlay(
         <>
+          <style>{`
+.aura-moves{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.aura-move{display:flex;flex-direction:column;align-items:center;gap:5px;padding:9px 2px;border:1px solid #514461;border-radius:12px;background:#211b2c;color:#e6d9f5;font-weight:800;text-transform:capitalize;cursor:pointer;transition:transform .15s,background .15s}
+.aura-move.selected{background:#493063;border-color:#d0a1ff;box-shadow:inset 0 0 0 1px #d0a1ff}
+.aura-move:active:not(:disabled){transform:scale(.95)}
+.aura-reveal{animation:auraReveal .45s ease-out both}
+.aura-reveal:nth-child(3){animation-delay:.15s}
+.aura-mark{animation:auraDraw .35s ease-out both;stroke-dasharray:100;stroke-dashoffset:0}
+.aura-win{animation:auraWin .65s ease-out both}
+@keyframes auraReveal{from{opacity:0;transform:translateY(10px) scale(.85)}to{opacity:1;transform:none}}
+@keyframes auraDraw{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+@keyframes auraWin{0%{transform:scale(.94)}65%{transform:scale(1.025)}100%{transform:none}}
+@media(prefers-reduced-motion:reduce){.aura-reveal,.aura-mark,.aura-win{animation:none}.aura-move{transition:none}}
+`}</style>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
             <div style={{ flex: 1 }}><div style={{ fontSize: 20, fontWeight: 900 }}>Aura Games</div><div style={{ fontSize: 10, color: '#777', marginTop: 3 }}>Play friends for Aura. Wagers are 1–100. Winner gets 95% of the pot; 5% goes to the weekly post pool.</div></div>
             <button onClick={() => setPanel(null)} style={{ border: 0, background: 'transparent', color: '#777', fontSize: 22, cursor: 'pointer' }}>×</button>
@@ -406,9 +431,10 @@ export default function AuraTownFeatures({
                 <option value="rps">RPS</option><option value="ttt">Tic Tac Toe</option>
               </select>
             </div>
+            {gameType === 'rps' && <MovePicker value={rpsMove} onChange={setRpsMove} disabled={!!busy}/>}
             <div style={{ display: 'flex', gap: 7, marginTop: 7 }}>
               <input type="number" min="1" max="100" step="1" value={wager} onChange={e => setWager(e.target.value.replace(/[^0-9]/g,''))} placeholder="Wager" style={{ width: 105, padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }} />
-              {gameType === 'rps' && <select value={rpsMove} onChange={e => setRpsMove(e.target.value)} style={{ flex: 1, padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }}><option value="rock">✊ Rock</option><option value="paper">✋ Paper</option><option value="scissors">✌ Scissors</option></select>}
+              
               <button onClick={createGame} disabled={!!busy || !opponentId} style={{ marginLeft: 'auto', padding: '8px 11px', borderRadius: 9, border: 0, background: opponentId ? '#64408a' : '#302738', color: '#fff', fontWeight: 900, cursor: opponentId ? 'pointer' : 'default' }}>Challenge</button>
             </div>
             <div style={{ marginTop: 6, color: '#625c67', fontSize: 9 }}>Your wager is escrowed immediately. If they decline or the challenge expires, it is automatically refunded.</div>
@@ -424,8 +450,8 @@ export default function AuraTownFeatures({
                 {game.status === 'finished' || game.status === 'cancelled' ? <div style={{ fontSize: 10, fontWeight: 800, color: game.winner_id === profile.id ? '#79c285' : '#aaa' }}>{resultText(game)}</div> : null}
               </div>
 
-              {game.game_type === 'rps' && game.status === 'pending' && game.role === 'opponent' && <div style={{ display: 'flex', gap: 7, marginTop: 9 }}>
-                <select value={acceptMoves[game.id] || 'rock'} onChange={e => setAcceptMoves(old => ({ ...old, [game.id]: e.target.value }))} style={{ flex: 1, padding: 8, borderRadius: 8, border: '1px solid #444', background: '#111', color: '#eee' }}><option value="rock">✊ Rock</option><option value="paper">✋ Paper</option><option value="scissors">✌ Scissors</option></select>
+              {game.game_type === 'rps' && game.status === 'pending' && game.role === 'opponent' && <div style={{ display: 'flex', flexWrap:'wrap', gap: 7, marginTop: 9 }}>
+                <div style={{flex:'1 0 100%'}}><MovePicker value={acceptMoves[game.id] || 'rock'} onChange={move=>setAcceptMoves(old=>({...old,[game.id]:move}))} disabled={!!busy}/></div>
                 <button onClick={() => acceptGame(game)} style={{ padding: '7px 10px', borderRadius: 8, border: 0, background: '#426b49', color: '#fff', fontWeight: 800, cursor: 'pointer' }}>Play</button>
                 <button onClick={() => cancelGame(game, true)} style={{ padding: '7px 9px', borderRadius: 8, border: '1px solid #663838', background: 'transparent', color: '#d58d8d', fontWeight: 800, cursor: 'pointer' }}>Decline</button>
               </div>}
@@ -434,14 +460,25 @@ export default function AuraTownFeatures({
 
               {game.status === 'pending' && game.role === 'challenger' && <button onClick={() => cancelGame(game)} style={{ marginTop: 8, width: '100%', padding: '6px 9px', borderRadius: 8, border: '1px solid #4d4d4d', background: 'transparent', color: '#aaa', fontWeight: 700, cursor: 'pointer' }}>Cancel challenge & refund wager</button>}
 
-              {game.game_type === 'ttt' && game.status === 'active' && <div style={{ marginTop: 10 }}>
-                <div style={{ textAlign: 'center', fontSize: 10, color: game.your_turn ? '#d2adff' : '#777', marginBottom: 7 }}>{game.your_turn ? 'Your turn' : `Waiting for ${game.opponent_username}`}</div>
-                <div style={{ width: 210, maxWidth: '100%', margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 4 }}>
-                  {(game.board || Array(9).fill('')).map((cell, i) => <button key={i} onClick={() => playCell(game, i)} disabled={!game.your_turn || !!cell || !!busy} style={{ aspectRatio: '1', borderRadius: 9, border: '1px solid #48404f', background: '#111', color: cell === 'X' ? '#8bbcff' : '#e3a5ff', fontSize: 28, fontWeight: 900, cursor: game.your_turn && !cell ? 'pointer' : 'default' }}>{cell}</button>)}
+              {game.game_type === 'ttt' && (game.status === 'active' || game.status === 'finished') && <div style={{marginTop:12}}>
+                <div style={{textAlign:'center',padding:8,borderRadius:9,background:'#282033',color:'#e2c8ff',fontWeight:800,fontSize:12,marginBottom:10}}>{game.status==='finished'?resultText(game):game.your_turn?'Your turn':`Waiting for ${game.opponent_username}`} · You are {game.role==='challenger'?'X':'O'}</div>
+                <div style={{width:300,maxWidth:'100%',margin:'0 auto',display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:7}}>
+                  {(game.board || Array(9).fill('')).map((cell,i)=>{
+                    const won=winningCells(game.board || []).includes(i)
+                    return <button key={i} aria-label={`Cell ${i+1}: ${cell || 'empty'}`} onClick={()=>playCell(game,i)} disabled={game.status!=='active'||!game.your_turn||!!cell||!!busy} style={{aspectRatio:'1',borderRadius:12,border:won?'2px solid #91e6ad':'1px solid #554565',background:won?'#244a36':'#20192b',cursor:game.status==='active'&&game.your_turn&&!cell?'pointer':'default',padding:8}}>
+                      {cell && <svg key={cell} viewBox="0 0 64 64" width="100%" height="100%" aria-hidden="true"><path className="aura-mark" d={cell==='X'?'M15 15L49 49M49 15L15 49':'M32 11a21 21 0 1 1 0 42a21 21 0 1 1 0-42'} fill="none" stroke={cell==='X'?'#91c4ff':'#e4a3ff'} strokeWidth="7" strokeLinecap="round" pathLength="100"/></svg>}
+                    </button>
+                  })}
                 </div>
               </div>}
-
-              {game.game_type === 'rps' && game.status === 'finished' && <div style={{ marginTop: 7, textAlign: 'center', fontSize: 10, color: '#888' }}>You: {game.your_move || '—'} · {game.opponent_username}: {game.opponent_move || '—'}</div>}
+              {game.game_type === 'rps' && game.status === 'finished' && <div style={{marginTop:12,padding:12,borderRadius:12,background:'#241c30'}}>
+                <div style={{display:'grid',gridTemplateColumns:'1fr auto 1fr',alignItems:'center',textAlign:'center',gap:8}}>
+                  <div className="aura-reveal"><MoveArt move={game.your_move || ''}/><div style={{fontSize:12,fontWeight:800}}>You</div><div style={{textTransform:'capitalize',fontSize:11}}>{game.your_move || 'Unknown'}</div></div>
+                  <div style={{fontWeight:900,color:'#c1a0e6'}}>VS</div>
+                  <div className="aura-reveal"><MoveArt move={game.opponent_move || ''}/><div style={{fontSize:12,fontWeight:800,overflowWrap:'anywhere'}}>{game.opponent_username}</div><div style={{textTransform:'capitalize',fontSize:11}}>{game.opponent_move || 'Unknown'}</div></div>
+                </div>
+                <div className="aura-win" style={{marginTop:12,textAlign:'center',padding:9,borderRadius:9,background:game.winner_id===profile.id?'#244a36':'#352a43',color:game.winner_id===profile.id?'#a8f0bd':'#e2c8ff',fontWeight:900}}>{resultText(game)}</div>
+              </div>}
             </div>
           ))}
         </>
