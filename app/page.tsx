@@ -863,6 +863,24 @@ export default function Home() {
     }
   }
 
+  const checkPostingParticipation = async () => {
+    const { data, error } = await supabase.rpc('aura_missing_recent_votes')
+    if (error) { notify('Could not check posting eligibility. Please try again.', 'neg'); return false }
+    const missing = (data || []) as number[]
+    if (missing.length) {
+      setFilter('recent')
+      setActiveHashtag(null)
+      setVisibleFeedPosts(40)
+      notify(`Vote on ${missing.length} more recent post${missing.length === 1 ? '' : 's'} before posting. Both upvotes and downvotes count.`, 'neg')
+      return false
+    }
+    return true
+  }
+
+  const openComposer = async () => {
+    if (await checkPostingParticipation()) setComposing(true)
+  }
+
   const handlePost = async () => {
     if (!draftRef.current.trim() || !profile || posting) return
     if (calloutMode && selectedCalloutTargets.length < 1) {
@@ -875,6 +893,7 @@ export default function Home() {
     }
 
     setPosting(true)
+    if (!(await checkPostingParticipation())) { setPosting(false); return }
     const imageUrls: string[] = []
     const uploadedPaths: string[] = []
 
@@ -1550,7 +1569,7 @@ export default function Home() {
               </div>
             </Card>
           ) : (
-            <button onClick={() => setComposing(true)} style={{ width: '100%', background: S.card, border: `1px solid ${S.border}`, borderRadius: 16, padding: '13px 16px', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 11, cursor: 'pointer' }}>
+            <button onClick={openComposer} style={{ width: '100%', background: S.card, border: `1px solid ${S.border}`, borderRadius: 16, padding: '13px 16px', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 11, cursor: 'pointer' }}>
               <Av p={profile} size={34} />
               <span style={{ fontSize: 14, color: S.text3 }}>what happened today? 🔥</span>
             </button>
@@ -1772,6 +1791,7 @@ export default function Home() {
 
         {tab === 'profile' && showHelp && <>
           {[
+            { title: 'Posting and voting', body: 'Vote on the three most recent eligible posts by other people before posting. Existing votes count. Post votes become permanent 24 hours after first casting them.' },
             { title: 'The spirit of Aura', body: 'Earn Aura through genuine participation. Deliberately manipulating the economy or automating rewards goes against the spirit of the app.' },
             { title: '🔥 What is aura?', body: 'Your score on this site. Post something, people vote on it, your aura goes up or down. Simple.' },
             { title: '🗳️ Voting', body: 'Vote with presets including ±25, or type any whole-number vote from -100 to +100. Negative votes are free. Positive votes of +1 through +5 are free; above that, the cost is 1 aura per 10 vote power rounded up (so +25 costs 3 and +69 costs 7). Large votes of 50 or more still count toward anti-glaze limits.' },
