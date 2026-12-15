@@ -504,6 +504,8 @@ export default function Home() {
   const [showHelp, setShowHelp] = useState(false)
   const [visibleFeedPosts, setVisibleFeedPosts] = useState(40)
   const [composing, setComposing] = useState(false)
+  const [requiredVoteIds, setRequiredVoteIds] = useState<number[] | null>(null)
+  const [checkingParticipation, setCheckingParticipation] = useState(false)
   const [posting, setPosting] = useState(false)
   const [postImages, setPostImages] = useState<File[]>([])
   const [selectedTags, setSelectedTags] = useState<string[]>([])
@@ -796,6 +798,7 @@ export default function Home() {
     else notify(val > 0 ? `+${val} vote sent` : `${val} vote sent`, val > 0 ? 'pos' : 'neg')
     await loadAll(profile.id)
     await loadVotesForPost(postId)
+    if (requiredVoteIds !== null) await refreshRequiredVotes(false)
   }
 
   const handleProfileVote = async (targetId: string, val: number) => {
@@ -863,18 +866,34 @@ export default function Home() {
     }
   }
 
-  const checkPostingParticipation = async () => {
+  const refreshRequiredVotes = async (explain: boolean) => {
     const { data, error } = await supabase.rpc('aura_missing_recent_votes')
-    if (error) { notify('Could not check posting eligibility. Please try again.', 'neg'); return false }
-    const missing = (data || []) as number[]
+    if (error) { if(explain) notify('Could not check posting eligibility. Please try again.', 'neg'); return false }
+    const missing = ((data || []) as (number|string)[]).map(Number)
     if (missing.length) {
-      setFilter('recent')
-      setActiveHashtag(null)
-      setVisibleFeedPosts(40)
-      notify(`Vote on ${missing.length} more recent post${missing.length === 1 ? '' : 's'} before posting. Both upvotes and downvotes count.`, 'neg')
+      setRequiredVoteIds(missing)
+      if (explain) {
+        setFilter('recent')
+        setActiveHashtag(null)
+        setVisibleFeedPosts(40)
+        window.scrollTo({top:0,behavior:'smooth'})
+      }
+      // Fetch the exact missing posts from the same RLS-protected source, even if
+      // the local feed is stale or paginated. Never change a user's votes.
+      const {data: needed,error: neededError} = await supabase.from('posts').select('*').in('id',missing)
+      if (!neededError && needed) setPosts(old => [...needed, ...old.filter(p=>!needed.some(n=>n.id===p.id))])
+      if (explain && (neededError || needed?.length !== missing.length)) notify('The feed has changed. Refresh the required posts and try again.', 'neg')
       return false
     }
+    setRequiredVoteIds(null)
+    if (!explain) notify('You are caught up. You can post now.', 'pos')
     return true
+  }
+
+  const checkPostingParticipation = async () => {
+    if(checkingParticipation) return false
+    setCheckingParticipation(true)
+    try { return await refreshRequiredVotes(true) } finally { setCheckingParticipation(false) }
   }
 
   const openComposer = async () => {
@@ -930,7 +949,8 @@ export default function Home() {
 
     if (postError) {
       if (uploadedPaths.length) await supabase.storage.from('posts').remove(uploadedPaths)
-      notify(`Could not post: ${postError.message}`, 'neg')
+      if (postError.message.startsWith('Vote on ')) await refreshRequiredVotes(true)
+      else notify(`Could not post: ${postError.message}`, 'neg')
       setPosting(false)
       return
     }
@@ -1152,10 +1172,11 @@ export default function Home() {
   const topPostUser = topPost ? profiles.find(p => p.id === topPost.user_id) : null
   const acceptedFriendIds = new Set(friendships.filter(f => f.status === 'accepted').map(f => f.requester_id === profile?.id ? f.addressee_id : f.requester_id))
   const friendProfiles = profiles.filter(p => acceptedFriendIds.has(p.id))
+  const requiredVoteSet = new Set(requiredVoteIds || [])
   const sorted = [...posts]
-    .filter(p => filter === 'friends' ? acceptedFriendIds.has(p.user_id) : true)
-    .filter(p => activeHashtag ? hasHashtag(p.text, activeHashtag) : true)
-    .sort((a, b) => filter === 'trending' ? b.aura - a.aura : new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .filter(p => requiredVoteSet.has(p.id) || (filter === 'friends' ? acceptedFriendIds.has(p.user_id) : true))
+    .filter(p => requiredVoteSet.has(p.id) || (activeHashtag ? hasHashtag(p.text, activeHashtag) : true))
+    .sort((a, b) => Number(requiredVoteSet.has(b.id)) - Number(requiredVoteSet.has(a.id)) || (filter === 'trending' ? b.aura - a.aura : new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || b.id-a.id))
 
   const getBadges = (p: any) => {
     const b = ['🌐 Joined']
@@ -1569,7 +1590,7 @@ export default function Home() {
               </div>
             </Card>
           ) : (
-            <button onClick={openComposer} style={{ width: '100%', background: S.card, border: `1px solid ${S.border}`, borderRadius: 16, padding: '13px 16px', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 11, cursor: 'pointer' }}>
+            <button onClick={openComposer} disabled={checkingParticipation} style={{ width: '100%', background: S.card, border: `1px solid ${S.border}`, borderRadius: 16, padding: '13px 16px', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 11, cursor: 'pointer' }}>
               <Av p={profile} size={34} />
               <span style={{ fontSize: 14, color: S.text3 }}>what happened today? 🔥</span>
             </button>
@@ -1585,14 +1606,22 @@ export default function Home() {
               </button>
             ))}
           </div>
+          {requiredVoteIds && requiredVoteIds.length > 0 && <div role="status" style={{padding:13,marginBottom:10,borderRadius:12,border:'1px solid #607eb0',background:'#17263b',color:'#dbe9ff'}}>
+            <div style={{fontSize:14,fontWeight:800}}>Vote on {requiredVoteIds.length} more {requiredVoteIds.length===1?'post':'posts'} to unlock posting</div>
+            <div style={{fontSize:12,marginTop:5,lineHeight:1.5}}>The required posts are highlighted below. Any upvote or downvote counts. Your existing votes already count.</div>
+            <button onClick={()=>refreshRequiredVotes(true)} style={{marginTop:8,padding:'7px 10px',borderRadius:8,border:'1px solid #607eb0',background:'transparent',color:'#dbe9ff',fontSize:12,cursor:'pointer'}}>Refresh required posts</button>
+          </div>}
           {sorted.length === 0 && <p style={{ color: S.text3, fontSize: 14, textAlign: 'center', padding: '40px 0' }}>No posts yet. Be the first 👆</p>}
           {sorted.slice(0, visibleFeedPosts).map(p => (
-            <PostCard key={p.id} post={p} profile={profile} profiles={profiles} myVote={myVotes[p.id]}
+            <div key={p.id} style={requiredVoteSet.has(p.id)?{border:'2px solid #659aff',borderRadius:17,padding:3,marginBottom:10}:undefined}>
+            {requiredVoteSet.has(p.id) && <div style={{padding:'8px 10px',fontSize:12,color:'#9fc5ff',fontWeight:800}}>Vote needed before posting</div>}
+            <PostCard post={p} profile={profile} profiles={profiles} myVote={myVotes[p.id]}
               comments={comments[p.id] || []} commentCount={commentCounts[p.id] || 0}
               isCommentsOpen={openComments[p.id] || false} tags={postTags[p.id] || []} calloutTargetIds={postCalloutTargets[p.id] || []} commentVotes={commentVotes} postVotes={allPostVotes.filter(v => v.post_id === p.id)}
               onVote={handleVote} onCommentVote={handleCommentVote} onOpenProfile={setModalProfile}
               onToggleComments={handleToggleComments} onComment={handleComment} onEdit={handleEditPost} onLoadVotes={loadVotesForPost}
               onHashtag={tag => { setActiveHashtag(normalizeHashtag(tag)); setFilter('recent'); setVisibleFeedPosts(40); setTab('feed'); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
+            </div>
           ))}
           {visibleFeedPosts < sorted.length && (
             <button onClick={() => setVisibleFeedPosts(n => n + 40)}
