@@ -5,6 +5,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import { supabase } from '@/lib/supabase'
 import type { Friendship, Profile } from '@/lib/types'
 import AuraTownFeatures, { type TownPanel } from './AuraTownFeatures'
+import AuraTrophyCase from './AuraTrophyCase'
 
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
@@ -366,6 +367,7 @@ export default function AuraSquare({
   const [online, setOnline] = useState<Set<string>>(new Set())
   const [mode, setMode] = useState<'square' | 'customize' | 'letters'>('square')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [trophyPlayer, setTrophyPlayer] = useState<{ id: string; username: string } | null>(null)
   const [composeTo, setComposeTo] = useState<string | null>(null)
   const [replyTo, setReplyTo] = useState<number | null>(null)
   const [openLetter, setOpenLetter] = useState<Letter | null>(null)
@@ -1039,10 +1041,13 @@ export default function AuraSquare({
               {friendIds.has(selected.id) && <button onClick={() => beginLetter(selected.id)} style={{ flex: 1, minWidth: 105, padding: '7px 9px', borderRadius: 8, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Deliver letter</button>}
               <button onClick={() => onOpenProfile?.(selected)} style={{ flex: 1, minWidth: 96, padding: '7px 9px', borderRadius: 8, border: '1px solid #444', background: 'transparent', color: '#bbb', fontWeight: 700, cursor: 'pointer' }}>View profile</button>
             </div>}
+            <button onClick={() => setTrophyPlayer({ id: selected.id, username: selected.username })} style={{ width: '100%', marginTop: 8, padding: '9px 12px', borderRadius: 8, border: '1px solid #806335', background: '#30261a', color: '#f8d477', fontWeight: 800, cursor: 'pointer' }}>🏆 Trophy Case</button>
             {selected.id !== profile.id && !friendIds.has(selected.id) && <div style={{ marginTop: 7, fontSize: 9, color: '#777' }}>Become friends to exchange letters.</div>}
           </div>}
         </div>
       )}
+
+      {trophyPlayer && <AuraTrophyCase key={trophyPlayer.id} playerId={trophyPlayer.id} username={trophyPlayer.username} onClose={() => setTrophyPlayer(null)} />}
 
       {showGiftPanel && <div onClick={() => !giftBusy && setShowGiftPanel(false)} style={{ position: 'fixed', inset: 0, zIndex: 535, background: 'rgba(0,0,0,.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
         <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 500, maxHeight: '92vh', overflowY: 'auto', borderRadius: 18, background: '#142017', border: '1px solid #496345', color: '#f4f0df', padding: 16, boxShadow: '0 24px 70px rgba(0,0,0,.65)' }}>
