@@ -8,6 +8,42 @@ import AuraTownFeatures, { type TownPanel } from './AuraTownFeatures'
 
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
+
+// Keep drawings under the existing 250 KB database limit. Coordinates only
+// need tenths of a viewBox unit, not full floating-point precision.
+const MAX_DRAW_STROKES = 320
+const MAX_DRAW_POINTS = 8000
+const quantizePoint = (p: Point): Point => ({
+  x: Math.round(p.x * 10) / 10,
+  y: Math.round(p.y * 10) / 10,
+})
+const quantizeStroke = (s: Stroke): Stroke => ({ ...s, points: s.points.map(quantizePoint) })
+
+// Preserve endpoints and corners while removing nearly collinear samples.
+const simplifyPoints = (points: Point[], tolerance = .16): Point[] => {
+  if (points.length < 3) return points
+  const keep = new Uint8Array(points.length)
+  keep[0] = keep[points.length - 1] = 1
+  const stack: [number, number][] = [[0, points.length - 1]]
+  while (stack.length) {
+    const [first, last] = stack.pop()!
+    if (last <= first + 1) continue
+    const a = points[first], b = points[last]
+    const dx = b.x - a.x, dy = b.y - a.y
+    const len = dx * dx + dy * dy
+    let max = tolerance * tolerance, index = -1
+    for (let i = first + 1; i < last; i++) {
+      const p = points[i]
+      const t = len ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len)) : 0
+      const ex = p.x - a.x - t * dx, ey = p.y - a.y - t * dy
+      const distance = ex * ex + ey * ey
+      if (distance > max) { max = distance; index = i }
+    }
+    if (index >= 0) { keep[index] = 1; stack.push([first, index], [index, last]) }
+  }
+  return points.filter((_, i) => keep[i] === 1)
+}
+const compactStroke = (s: Stroke): Stroke => ({ ...s, points: simplifyPoints(s.points) })
 type Citizen = { user_id: string; drawing: Stroke[]; phrases: string[]; cosmetics?: Record<string, string | null>; updated_at: string }
 type FriendStreak = { friend_low: string; friend_high: string; streak_count: number; best_streak: number; last_interaction_date: string | null }
 type SquareStory = {
@@ -97,6 +133,15 @@ const smoothStrokePath = (points: Point[]) => {
   const last = points[points.length - 1]
   d += ` L ${last.x} ${last.y}`
   return d
+}
+// Completed strokes are immutable; reuse their SVG paths on Square rerenders.
+const strokePathCache = new WeakMap<Point[], string>()
+const completedStrokePath = (points: Point[]) => {
+  const cached = strokePathCache.get(points)
+  if (cached !== undefined) return cached
+  const path = smoothStrokePath(points)
+  strokePathCache.set(points, path)
+  return path
 }
 const hashValue = (id: string) => {
   let h = 2166136261
@@ -287,7 +332,7 @@ function AuraBody({ drawing = [], size = 64, clown = false, cosmetics = {} }: { 
       <line x1="43" y1="88" x2="38" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" />
       <line x1="57" y1="88" x2="62" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" />
       {drawing.map((s, i) => (
-        <path key={i} d={smoothStrokePath(s.points || [])}
+        <path key={i} d={completedStrokePath(s.points || [])}
           fill="none" stroke={s.color || '#fff'} strokeWidth={s.width || 4}
           strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
       ))}
@@ -359,6 +404,8 @@ export default function AuraSquare({
   const activeStrokeRef = useRef<Stroke | null>(null)
   const activePathRef = useRef<SVGPathElement>(null)
   const activeStrokeBudgetRef = useRef(0)
+  const activeStrokeLimitNoticeRef = useRef(false)
+  const paintFrameRef = useRef<number | null>(null)
   const letterRef = useRef<HTMLTextAreaElement>(null)
   const roomRef = useRef<any>(null)
   const wanderCursorRef = useRef(0)
@@ -579,7 +626,7 @@ export default function AuraSquare({
 
   const startCustomize = () => {
     const me = citizenMap.get(profile.id)
-    setDrawing(Array.isArray(me?.drawing) ? me!.drawing : [])
+    setDrawing(Array.isArray(me?.drawing) ? me!.drawing.map(quantizeStroke) : [])
     const p = [...(me?.phrases || [])].slice(0, 5)
     while (p.length < 5) p.push('')
     setPhrases(p)
@@ -592,10 +639,10 @@ export default function AuraSquare({
     if (!svg) return null
     const r = svg.getBoundingClientRect()
     if (!r.width || !r.height) return null
-    return {
+    return quantizePoint({
       x: clamp((clientX - r.left) / r.width * 100, 0, 100),
       y: clamp((clientY - r.top) / r.height * 140, 0, 140),
-    }
+    })
   }
 
   const paintActiveStroke = () => {
@@ -607,9 +654,25 @@ export default function AuraSquare({
     path.setAttribute('stroke-width', String(stroke.width))
   }
 
+  const scheduleStrokePaint = () => {
+    if (paintFrameRef.current !== null) return
+    paintFrameRef.current = requestAnimationFrame(() => {
+      paintFrameRef.current = null
+      paintActiveStroke()
+    })
+  }
+
+  useEffect(() => () => {
+    if (paintFrameRef.current !== null) cancelAnimationFrame(paintFrameRef.current)
+  }, [])
+
   const finishStroke = (e?: ReactPointerEvent<SVGSVGElement>) => {
     if (e && activeDrawPointerRef.current !== null && e.pointerId !== activeDrawPointerRef.current) return
 
+    if (paintFrameRef.current !== null) {
+      cancelAnimationFrame(paintFrameRef.current)
+      paintFrameRef.current = null
+    }
     const completed = activeStrokeRef.current
     activeStrokeRef.current = null
     drawingRef.current = false
@@ -617,7 +680,7 @@ export default function AuraSquare({
     activeStrokeBudgetRef.current = 0
 
     if (activePathRef.current) activePathRef.current.setAttribute('d', '')
-    if (completed?.points.length) setDrawing(old => [...old, completed])
+    if (completed?.points.length) setDrawing(old => [...old, compactStroke(completed)])
   }
 
   const startStroke = (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -625,15 +688,15 @@ export default function AuraSquare({
     if (drawingRef.current) return
     e.preventDefault()
 
-    if (drawing.length >= 80) {
-      notify('Use Undo or Clear before adding more strokes', 'neg')
+    if (drawing.length >= MAX_DRAW_STROKES) {
+      notify('Your character has reached the stroke limit. You can save it or undo a stroke to make room.', 'neg')
       return
     }
 
     const usedPoints = drawing.reduce((n, s) => n + s.points.length, 0)
-    const remainingPoints = 3600 - usedPoints
+    const remainingPoints = MAX_DRAW_POINTS - usedPoints
     if (remainingPoints <= 0) {
-      notify('This drawing is full — use Undo or Clear to keep editing', 'neg')
+      notify('Your character has reached the drawing limit. Save your design or undo a stroke to make room.', 'neg')
       return
     }
 
@@ -643,6 +706,7 @@ export default function AuraSquare({
     drawingRef.current = true
     activeDrawPointerRef.current = e.pointerId
     activeStrokeBudgetRef.current = remainingPoints
+    activeStrokeLimitNoticeRef.current = false
     activeStrokeRef.current = { color: brushColor, width: brushWidth, points: [p] }
 
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
@@ -654,16 +718,26 @@ export default function AuraSquare({
     e.preventDefault()
 
     const stroke = activeStrokeRef.current
-    if (!stroke || stroke.points.length >= activeStrokeBudgetRef.current) return
+    if (!stroke) return
 
     const native = e.nativeEvent
-    const samples = typeof native.getCoalescedEvents === 'function'
-      ? native.getCoalescedEvents()
-      : [native]
+    const coalesced = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : []
+    const samples = coalesced.length ? coalesced : [native]
 
     let prev = stroke.points[stroke.points.length - 1]
     for (const sample of samples) {
-      if (stroke.points.length >= activeStrokeBudgetRef.current) break
+      if (stroke.points.length >= activeStrokeBudgetRef.current) {
+        // A long continuous stroke can often free room without losing detail.
+        if (!activeStrokeLimitNoticeRef.current) stroke.points = simplifyPoints(stroke.points)
+        if (stroke.points.length >= activeStrokeBudgetRef.current) {
+          if (!activeStrokeLimitNoticeRef.current) {
+            activeStrokeLimitNoticeRef.current = true
+            notify('Drawing limit reached. Your design is kept; you can save or undo a stroke.', 'neg')
+          }
+          break
+        }
+        prev = stroke.points[stroke.points.length - 1]
+      }
       const p = drawPointFromClient(sample.clientX, sample.clientY)
       if (!p) continue
       if (!prev || Math.hypot(prev.x - p.x, prev.y - p.y) >= 0.28) {
@@ -672,7 +746,7 @@ export default function AuraSquare({
       }
     }
 
-    paintActiveStroke()
+    scheduleStrokePaint()
   }
 
   const saveCitizen = async () => {
@@ -1104,7 +1178,7 @@ export default function AuraSquare({
                 <circle cx="50" cy="20" r="16" fill="#080808" /><rect x="35" y="36" width="30" height="58" rx="14" fill="#080808" />
                 <line x1="35" y1="48" x2="20" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" /><line x1="65" y1="48" x2="80" y2="86" stroke="#080808" strokeWidth="12" strokeLinecap="round" />
                 <line x1="43" y1="88" x2="38" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" /><line x1="57" y1="88" x2="62" y2="130" stroke="#080808" strokeWidth="13" strokeLinecap="round" />
-                {drawing.map((s, i) => <path key={i} d={smoothStrokePath(s.points)} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round" />)}
+                {drawing.map((s, i) => <path key={i} d={completedStrokePath(s.points)} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round" />)}
                 <path ref={activePathRef} d="" fill="none" stroke={brushColor} strokeWidth={brushWidth} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
                 {Number(profile.aura) < 0 && <ClownFace />}
               </svg>
@@ -1127,7 +1201,7 @@ export default function AuraSquare({
                 <button onClick={() => setDrawing([])} disabled={!drawing.length}
                   style={{ minHeight: 38, padding: '7px 11px', borderRadius: 9, border: '1px solid #5b2a2a', background: drawing.length ? '#281919' : '#1c1717', color: drawing.length ? '#ef9a9a' : '#614747', fontWeight: 700, cursor: drawing.length ? 'pointer' : 'default' }}>Clear</button>
               </div>
-              <div style={{ marginTop: 8, fontSize: 9, color: '#666', lineHeight: 1.4 }}>Draw with your finger, mouse, or stylus. Strokes are smoothed automatically.</div>
+              <div style={{ marginTop: 8, fontSize: 9, color: '#666', lineHeight: 1.4 }}>Draw with your finger, mouse, or stylus. Strokes are smoothed and compressed automatically to make room for more detail.</div>
             </div>
           </div>
           <div>
