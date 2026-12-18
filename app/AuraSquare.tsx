@@ -985,9 +985,9 @@ export default function AuraSquare({
       />
 
       <div style={{display:'flex',gap:7,flexWrap:'wrap',marginBottom:10}}>
-        <button onClick={()=>setExtraPanel('word')} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #4b8069',background:'#142b22',color:'#b0edbe',fontWeight:800,cursor:'pointer'}}>🔤 Word Quest</button>
-        <button onClick={()=>{setExtraPanel('events');void loadExtras()}} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #937239',background:'#302716',color:'#f5cf75',fontWeight:800,cursor:'pointer'}}>✨ Events {hunt?(' · '+hunt.mine.length+'/3'):''}</button>
-        <button onClick={()=>setExtraPanel('pets')} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #68805a',background:'#202e1e',color:'#c9eab9',fontWeight:800,cursor:'pointer'}}>🐾 Pets</button>
+        <button onClick={()=>{setMode('square');setExtraPanel('word')}} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #4b8069',background:'#142b22',color:'#b0edbe',fontWeight:800,cursor:'pointer'}}>🔤 Word Quest{hunt?.word_ties?(' · ⚡ '+hunt.word_ties):''}</button>
+        <button onClick={()=>{setMode('square');setExtraPanel('events');void loadExtras()}} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #937239',background:'#302716',color:'#f5cf75',fontWeight:800,cursor:'pointer'}}>✨ Events {hunt?(' · '+hunt.mine.length+'/3'):''}</button>
+        <button onClick={()=>{setMode('square');setExtraPanel('pets')}} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #68805a',background:'#202e1e',color:'#c9eab9',fontWeight:800,cursor:'pointer'}}>🐾 Pets</button>
       </div>
       {extraPanel==='word'&&<AuraWordQuest onClose={()=>setExtraPanel(null)}/>}
       {extraPanel==='events'&&<HuntPanel hunt={hunt} onClose={()=>setExtraPanel(null)} onRefresh={()=>void loadExtras()}/>}

@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {supabase} from '@/lib/supabase'
 export const PETS={dog:'🐕',cat:'🐈',fox:'🦊',rabbit:'🐇',frog:'🐸',duck:'🦆'} as const
 export type Pet={user_id:string;pet_type:keyof typeof PETS;name:string;updated_at:string}
-export type Hunt={week:string;mine:number[];total:number;goal:number;members:{name:string;tokens:number}[]}
+export type Hunt={week:string;word_ties?:number;mine:number[];total:number;goal:number;members:{name:string;tokens:number}[]}
 const btn={background:'#263d2b',color:'#e3f9e2',border:'1px solid #668465',borderRadius:10,padding:'10px 13px',fontWeight:800,cursor:'pointer'}
 export function SquarePanel({title,onClose,children}:{title:string;onClose:()=>void;children:React.ReactNode}){
  return <div role="dialog" aria-label={title} onClick={onClose} style={{position:'fixed',inset:0,zIndex:545,background:'#000d',padding:12,display:'grid',placeItems:'center'}}><div onClick={e=>e.stopPropagation()} style={{width:'100%',maxWidth:470,maxHeight:'90dvh',overflowY:'auto',padding:16,boxSizing:'border-box',borderRadius:17,border:'1px solid #476349',color:'#eef4e7',background:'#182219'}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,marginBottom:14}}><strong style={{fontSize:19}}>{title}</strong><button type="button" onClick={onClose} aria-label="Close" style={btn}>×</button></div>{children}</div></div>
