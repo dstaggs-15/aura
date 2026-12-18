@@ -49,7 +49,45 @@ const S = {
   text: '#f0f0f0', text2: '#888', text3: '#555', blue: '#3b82f6', blueDim: '#1e3a5f',
   red: '#ef4444', redDim: '#3b1515', fire: '#f97316',
 }
-const BIG_UPDATE228_KEY = 'BIG_UPDATE228'
+const APP_UPDATES = [
+  {
+    key: 'BIG_UPDATE229_1',
+    title: 'BIG UPDATE 229.1',
+    heading: 'A bigger, better Aura Square',
+    summary: 'New games, rivalries, trophy cases, Word Quest, pets, events and post sharing.',
+    intro: 'There is a lot more to do with your friends in Aura Square. Here is what is new.',
+    features: [
+      ['🎮', 'Four new multiplayer games', 'Challenge your friends in Four in a Row, Checkers, Trivia Duel and Fleet Hunt, a hidden-fleet strategy game.'],
+      ['⚔️', 'Rivalries', 'See your head-to-head wins, losses and draws against friends across all multiplayer games.'],
+      ['🏆', 'Trophy Cases', 'Tap a stickman in Aura Square to open their Trophy Case. See their overall record, win percentage, game-by-game statistics and trophies for wins.'],
+      ['🔤', 'Aura Word Quest', 'Solve the daily secret five-letter word in six guesses or fewer. A new puzzle starts every day at 5 a.m. Central time.'],
+      ['20', 'Daily Word Quest prize', 'The player who solves the word in the fewest guesses wins 20 Aura from the prize pool when funded. Tied players compete in sudden-death Rock Paper Scissors.'],
+      ['📊', 'Word Quest leaderboard', 'See daily results, lifetime standings and championship trophies in the Trophy Case.'],
+      ['🐾', 'Aura Pets', 'Adopt and name a dog, cat, fox, rabbit, frog or duck. Your pet follows your stickman around the Square.'],
+      ['⭐', 'Community events', 'Join the weekly scavenger hunt and track your own progress alongside the community.'],
+      ['↗', 'Share posts', 'Use Share on a post to copy or send a direct link. Only signed-in Aura members with permission can view the post. Text messages show a generic Aura preview to protect privacy.'],
+      ['🏙️', 'A bigger Square', 'The plaza is taller, giving citizens and their pets more room to move around.'],
+      ['✓', 'Easier posting', 'Vote on the two most recent eligible posts by other people before you post, instead of three. Votes you already cast count.'],
+    ],
+  },
+  {
+    key: 'BIG_UPDATE228',
+    title: 'BIG UPDATE228',
+    heading: 'More reasons to use Aura',
+    summary: 'Quests, Aura Shop, games, friend streaks, Square changes and the weekly 2× bonus.',
+    intro: 'Aura Square now has repeatable things to do without turning the app into a complicated game.',
+    features: [
+      ['✓', 'Daily & weekly quests', 'Complete simple goals based on posting, voting, Square posts and letters. Daily quests pay +1 Aura and weekly quests pay +3 Aura.'],
+      ['2×', 'Complete all 3 weekly goals', 'Finish the entire weekly set and the 9 Aura from those quests is doubled to 18 total with a +9 completion bonus.'],
+      ['🛍', 'Aura Shop', 'Spend Aura on permanent Square cosmetics. Shop spending goes into the existing weekly top-post prize pool.'],
+      ['🎮', 'Friend games', 'Challenge friends to Rock Paper Scissors or Tic Tac Toe for 1–100 Aura. Wagers are held safely until the game ends.'],
+      ['🤝', 'Friend streaks', 'Letters, comments, votes, Square votes and completed games can keep a once-per-day friend streak going.'],
+      ['✏️', 'Only customized citizens enter the Square', 'Inactive default stickmen no longer crowd the plaza. Customize your Aura once to become a visible citizen.'],
+      ['👆', 'Simple Square movement', 'The joystick has been removed. Tap the plaza where you want your Aura to walk.'],
+      ['🏆', 'Everything feeds the same economy', 'Shop spending and a small game fee make the weekly top-post prize larger, so good posts matter more too.'],
+    ],
+  },
+]
 const PUSH_REMINDER_KEY = 'PUSH_REMINDER_20261212'
 const PUSH_REMINDER_SECOND_KEY = 'PUSH_REMINDER_SECOND_20261212'
 
@@ -559,8 +597,8 @@ export default function Home() {
   const [showAnnounce, setShowAnnounce] = useState(false)
   const [announceBusy, setAnnounceBusy] = useState(false)
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
-  const [showBigUpdate228, setShowBigUpdate228] = useState(false)
-  const [bigUpdate228Read, setBigUpdate228Read] = useState<boolean | null>(null)
+  const [activeUpdate, setActiveUpdate] = useState<(typeof APP_UPDATES)[number] | null>(null)
+  const [updateReads, setUpdateReads] = useState<Record<string, boolean>>({})
   const [friendships, setFriendships] = useState<Friendship[]>([])
   const [pushEnabled, setPushEnabled] = useState(false)
   const [pushBusy, setPushBusy] = useState(false)
@@ -608,19 +646,24 @@ export default function Home() {
 
   useEffect(() => {
     if (!profile?.id) return
+    let cancelled = false
+    setUpdateReads({})
     supabase.from('app_update_reads')
       .select('update_key')
       .eq('user_id', profile.id)
-      .eq('update_key', BIG_UPDATE228_KEY)
-      .maybeSingle()
+      .in('update_key', APP_UPDATES.map(update => update.key))
       .then(({ data, error }) => {
+        if (cancelled) return
         if (error) {
           console.warn('Could not load update read status:', error.message)
-          setBigUpdate228Read(false)
           return
         }
-        setBigUpdate228Read(!!data)
+        const readKeys = new Set(data?.map(row => row.update_key))
+        setUpdateReads(previous => Object.fromEntries(APP_UPDATES.map(update => [
+          update.key, previous[update.key] === true || readKeys.has(update.key),
+        ])))
       })
+    return () => { cancelled = true }
   }, [profile?.id])
 
   useEffect(() => {
@@ -1032,15 +1075,15 @@ export default function Home() {
     return true
   }
 
-  const openBigUpdate228 = async () => {
-    setShowBigUpdate228(true)
-    if (!profile || bigUpdate228Read === true) return
+  const openUpdate = async (update: (typeof APP_UPDATES)[number]) => {
+    setActiveUpdate(update)
+    if (!profile || updateReads[update.key] === true) return
     const { error } = await supabase.from('app_update_reads').insert({
       user_id: profile.id,
-      update_key: BIG_UPDATE228_KEY,
+      update_key: update.key,
     })
     if (!error || error.code === '23505') {
-      setBigUpdate228Read(true)
+      setUpdateReads(previous => ({ ...previous, [update.key]: true }))
     } else {
       console.warn('Could not mark update as read:', error.message)
     }
@@ -1328,7 +1371,7 @@ export default function Home() {
           })()}
         </div>
       </div>}
-      {showPushReminder && !showBigUpdate228 && (
+      {showPushReminder && !activeUpdate && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div role="dialog" aria-modal="true" aria-labelledby="push-reminder-title" style={{ width: '100%', maxWidth: 400, background: S.card, border: '1px solid '+S.border2, borderRadius: 20, padding: 22 }}>
             <h2 id="push-reminder-title" style={{ fontSize: 22, marginBottom: 10 }}>{secondPushReminder ? 'cmon bruh I saw you reject notifications- but you need them on!' : 'Stay connected to Aura'}</h2>
@@ -1340,36 +1383,27 @@ export default function Home() {
         </div>
       )}
 
-      {showBigUpdate228 && (
-        <div onClick={() => setShowBigUpdate228(false)} style={{ position: 'fixed', inset: 0, zIndex: 850, background: 'rgba(0,0,0,.88)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      {activeUpdate && (
+        <div onClick={() => setActiveUpdate(null)} style={{ position: 'fixed', inset: 0, zIndex: 850, background: 'rgba(0,0,0,.88)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 500, maxHeight: '90vh', overflowY: 'auto', borderRadius: 20, background: '#121212', border: '1px solid #3a4e68', boxShadow: '0 24px 80px rgba(0,0,0,.65)' }}>
             <div style={{ padding: '18px 18px 14px', borderBottom: '1px solid #2a2a2a', background: 'linear-gradient(145deg,#17263b,#121212)', borderRadius: '20px 20px 0 0' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
                 <div style={{ flex: 1 }}>
-                  <div style={{ color: '#8ab8ff', fontSize: 10, fontWeight: 900, letterSpacing: 1.1 }}>BIG UPDATE228</div>
-                  <div style={{ fontSize: 23, fontWeight: 900, marginTop: 3 }}>More reasons to use Aura</div>
-                  <div style={{ fontSize: 11, color: '#7f8b99', lineHeight: 1.5, marginTop: 5 }}>Aura Square now has repeatable things to do without turning the app into a complicated game.</div>
+                  <div style={{ color: '#8ab8ff', fontSize: 10, fontWeight: 900, letterSpacing: 1.1 }}>{activeUpdate.title}</div>
+                  <div style={{ fontSize: 23, fontWeight: 900, marginTop: 3 }}>{activeUpdate.heading}</div>
+                  <div style={{ fontSize: 11, color: '#7f8b99', lineHeight: 1.5, marginTop: 5 }}>{activeUpdate.intro}</div>
                 </div>
-                <button onClick={() => setShowBigUpdate228(false)} style={{ border: 0, background: 'transparent', color: '#888', fontSize: 24, cursor: 'pointer' }}>×</button>
+                <button onClick={() => setActiveUpdate(null)} style={{ border: 0, background: 'transparent', color: '#888', fontSize: 24, cursor: 'pointer' }}>×</button>
               </div>
             </div>
             <div style={{ padding: 18 }}>
-              {[
-                ['✓', 'Daily & weekly quests', 'Complete simple goals based on posting, voting, Square posts and letters. Daily quests pay +1 Aura and weekly quests pay +3 Aura.'],
-                ['2×', 'Complete all 3 weekly goals', 'Finish the entire weekly set and the 9 Aura from those quests is doubled to 18 total with a +9 completion bonus.'],
-                ['🛍', 'Aura Shop', 'Spend Aura on permanent Square cosmetics. Shop spending goes into the existing weekly top-post prize pool.'],
-                ['🎮', 'Friend games', 'Challenge friends to Rock Paper Scissors or Tic Tac Toe for 1–100 Aura. Wagers are held safely until the game ends.'],
-                ['🤝', 'Friend streaks', 'Letters, comments, votes, Square votes and completed games can keep a once-per-day friend streak going.'],
-                ['✏️', 'Only customized citizens enter the Square', 'Inactive default stickmen no longer crowd the plaza. Customize your Aura once to become a visible citizen.'],
-                ['👆', 'Simple Square movement', 'The joystick has been removed. Tap the plaza where you want your Aura to walk.'],
-                ['🏆', 'Everything feeds the same economy', 'Shop spending and a small game fee make the weekly top-post prize larger, so good posts matter more too.'],
-              ].map(([icon, title, body]) => (
+              {activeUpdate.features.map(([icon, title, body]) => (
                 <div key={title} style={{ display: 'flex', gap: 10, padding: '11px 0', borderBottom: '1px solid #242424' }}>
                   <div style={{ width: 34, height: 34, flex: '0 0 auto', borderRadius: 10, background: '#1b2635', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#9bc4fb', fontSize: icon === '2×' ? 12 : 18, fontWeight: 900 }}>{icon}</div>
                   <div><div style={{ fontSize: 13, fontWeight: 900 }}>{title}</div><div style={{ fontSize: 10, color: '#777', lineHeight: 1.5, marginTop: 3 }}>{body}</div></div>
                 </div>
               ))}
-              <button onClick={() => setShowBigUpdate228(false)} style={{ width: '100%', marginTop: 15, padding: '10px 12px', borderRadius: 10, border: 0, background: S.blue, color: '#fff', fontWeight: 900, cursor: 'pointer' }}>Got it</button>
+              <button onClick={() => setActiveUpdate(null)} style={{ width: '100%', marginTop: 15, padding: '10px 12px', borderRadius: 10, border: 0, background: S.blue, color: '#fff', fontWeight: 900, cursor: 'pointer' }}>Got it</button>
             </div>
           </div>
         </div>
@@ -1527,7 +1561,7 @@ export default function Home() {
           <button key={t} onClick={() => setTab(t)} style={{ position: 'relative', minWidth: 0, padding: '12px 5px', fontSize: 12, fontWeight: tab === t ? 700 : 500, color: tab === t ? S.text : S.text3, background: tab === t ? S.card2 : 'transparent', border: 'none', borderBottom: tab === t ? `2px solid ${S.blue}` : '2px solid transparent', cursor: 'pointer', whiteSpace: 'normal', lineHeight: 1.15 }}>
             {t === 'square' ? 'Aura Square' : t === 'announcements' ? 'Announcements' : t.charAt(0).toUpperCase() + t.slice(1)}
             {t === 'square' && (unreadLetters + unreadGameNotifications) > 0 && <span style={{ position: 'absolute', top: 6, right: 7, minWidth: 17, height: 17, padding: '0 4px', borderRadius: 99, background: S.red, color: '#fff', border: `2px solid ${S.card}`, fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unreadLetters + unreadGameNotifications}</span>}
-            {t === 'announcements' && bigUpdate228Read === false && <span aria-label="Unread update" style={{ position: 'absolute', top: 7, right: 8, width: 10, height: 10, borderRadius: '50%', background: S.red, border: `2px solid ${S.card}`, boxShadow: '0 0 0 1px rgba(239,68,68,.25)' }} />}
+            {t === 'announcements' && APP_UPDATES.some(update => updateReads[update.key] === false) && <span aria-label="Unread update" style={{ position: 'absolute', top: 7, right: 8, width: 10, height: 10, borderRadius: '50%', background: S.red, border: `2px solid ${S.card}`, boxShadow: '0 0 0 1px rgba(239,68,68,.25)' }} />}
           </button>
         ))}
       </div>
@@ -1835,15 +1869,17 @@ export default function Home() {
           <Card style={{ padding: 18, marginBottom: 10 }}>
             <div style={{ fontWeight: 700, fontSize: 18, marginBottom: 5 }}>📣 Aura Announcements</div>
             <div style={{ fontSize: 12, color: S.text3, marginBottom: 12 }}>Official announcements are saved here after they are sent.</div>
-            <button onClick={openBigUpdate228} style={{ position: 'relative', width: '100%', padding: '11px 13px', borderRadius: 11, border: '1px solid #49688f', background: '#152338', color: '#b8d7ff', textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 22 }}>🆕</span>
-              <span style={{ flex: 1 }}>
-                <span style={{ display: 'block', fontSize: 13, fontWeight: 900 }}>Read BIG UPDATE228</span>
-                <span style={{ display: 'block', fontSize: 10, color: '#7897bd', marginTop: 2 }}>Quests, Aura Shop, games, friend streaks, Square changes and the weekly 2× bonus.</span>
-              </span>
-              <span style={{ fontSize: 17 }}>›</span>
-              {bigUpdate228Read === false && <span style={{ position: 'absolute', top: -5, right: -5, width: 12, height: 12, borderRadius: '50%', background: S.red, border: `2px solid ${S.card}` }} />}
-            </button>
+            {APP_UPDATES.map((update, index) => (
+              <button key={update.key} onClick={() => openUpdate(update)} style={{ position: 'relative', marginBottom: index < APP_UPDATES.length - 1 ? 8 : 0, width: '100%', padding: '11px 13px', borderRadius: 11, border: '1px solid #49688f', background: '#152338', color: '#b8d7ff', textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 22 }}>🆕</span>
+                <span style={{ flex: 1 }}>
+                  <span style={{ display: 'block', fontSize: 13, fontWeight: 900 }}>Read {update.title}</span>
+                  <span style={{ display: 'block', fontSize: 10, color: '#7897bd', marginTop: 2 }}>{update.summary}</span>
+                </span>
+                <span style={{ fontSize: 17 }}>›</span>
+                {updateReads[update.key] === false && <span style={{ position: 'absolute', top: -5, right: -5, width: 12, height: 12, borderRadius: '50%', background: S.red, border: `2px solid ${S.card}` }} />}
+              </button>
+            ))}
           </Card>
           {announcements.length === 0 && (
             <Card style={{ padding: 22, textAlign: 'center', color: S.text3, fontSize: 13 }}>No archived announcements yet.</Card>
