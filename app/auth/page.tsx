@@ -23,6 +23,11 @@ export default function AuthPage() {
     localStorage.removeItem('aura_pending_username')
   }
 
+  const afterLogin=()=>{
+    const post=new URLSearchParams(window.location.search).get('post')
+    window.location.href=post&&/^\d{1,16}$/.test(post)?'/?post='+post:'/'
+  }
+
   const handleSubmit = async () => {
     setLoading(true)
     setError('')
@@ -45,7 +50,7 @@ export default function AuthPage() {
           await claimMembership(pendingInvite, pendingUsername)
         }
 
-        window.location.href = '/'
+        afterLogin()
       } else {
         if (!username.trim() || !inviteCode.trim()) throw new Error('Username and invite code are required.')
 
@@ -58,7 +63,7 @@ export default function AuthPage() {
 
         if (data.session) {
           await claimMembership(inviteCode.trim(), username.trim())
-          window.location.href = '/'
+          afterLogin()
           return
         }
 

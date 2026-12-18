@@ -6,6 +6,8 @@ import { supabase } from '@/lib/supabase'
 import type { Friendship, Profile } from '@/lib/types'
 import AuraTownFeatures, { type TownPanel } from './AuraTownFeatures'
 import AuraTrophyCase from './AuraTrophyCase'
+import AuraWordQuest from './AuraWordQuest'
+import { PETS, PetPanel, HuntPanel, type Pet, type Hunt } from './AuraSquareExtras'
 
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
@@ -163,11 +165,11 @@ const spreadPosition = (id: string, index: number, total: number): Point => {
   const row = Math.floor(index / columns)
   const h = hashValue(id)
   const xStep = columns <= 1 ? 0 : 78 / (columns - 1)
-  const yStep = rows <= 1 ? 0 : 48 / (rows - 1)
+  const yStep = rows <= 1 ? 0 : 61 / (rows - 1)
   const rowNudge = row % 2 === 1 ? Math.min(4, xStep / 4) : 0
   return {
     x: clamp(11 + column * xStep + rowNudge + ((h % 7) - 3) * .45, 8, 92),
-    y: clamp((rows === 1 ? 51 : 27 + row * yStep) + (((h >>> 5) % 7) - 3) * .35, 22, 80),
+    y: clamp((rows === 1 ? 51 : 23 + row * yStep) + (((h >>> 5) % 7) - 3) * .35, 20, 85),
   }
 }
 const pointDistance = (a: Point, b: Point) => Math.hypot(a.x - b.x, (a.y - b.y) * 1.3)
@@ -367,7 +369,11 @@ export default function AuraSquare({
   const [online, setOnline] = useState<Set<string>>(new Set())
   const [mode, setMode] = useState<'square' | 'customize' | 'letters'>('square')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [trophyPlayer, setTrophyPlayer] = useState<{ id: string; username: string } | null>(null)
+  const [trophyPlayer, setTrophyPlayer] = useState<{ id: string; username: string; rivalry?: boolean } | null>(null)
+  const [pets, setPets] = useState<Pet[]>([])
+  const [hunt, setHunt] = useState<Hunt | null>(null)
+  const [extraPanel,setExtraPanel] = useState<'word'|'pets'|'events'|null>(null)
+  const [collecting,setCollecting] = useState(false)
   const [composeTo, setComposeTo] = useState<string | null>(null)
   const [replyTo, setReplyTo] = useState<number | null>(null)
   const [openLetter, setOpenLetter] = useState<Letter | null>(null)
@@ -425,6 +431,7 @@ export default function AuraSquare({
   const citizenMap = useMemo(() => new Map(citizens.map(c => [c.user_id, c])), [citizens])
   const squareProfiles = useMemo(() => profiles.filter(p => citizenMap.has(p.id)), [profiles, citizenMap])
   const hasCitizen = citizenMap.has(profile.id)
+  const petMap = useMemo(() => new Map(pets.map(p => [p.user_id,p])), [pets])
   const squareOnlineCount = Array.from(online).filter(id => citizenMap.has(id)).length
   const friendStreakById = useMemo(() => {
     const map = new Map<string, FriendStreak>()
@@ -459,6 +466,26 @@ export default function AuraSquare({
       return
     }
     if (data) setGiftState(data as ChristmasGiftState)
+  }
+
+  const loadExtras = async () => {
+    const [p,h]=await Promise.all([supabase.from('square_pets').select('user_id,pet_type,name,updated_at'),supabase.rpc('get_square_hunt')])
+    if(p.data) setPets(p.data as Pet[])
+    if(h.data) setHunt(h.data as Hunt)
+  }
+  useEffect(()=>{
+    void loadExtras()
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void loadExtras()},120000)
+    return()=>window.clearInterval(timer)
+  },[profile.id])
+  const collectHunt = async (token:number) => {
+    if(!hunt||!hasCitizen||collecting||hunt.mine.includes(token))return
+    setCollecting(true)
+    const {data,error}=await supabase.rpc('collect_square_hunt_token',{p_week:hunt.week,p_token:token})
+    setCollecting(false)
+    if(error){notify(error.message,'neg');void loadExtras();return}
+    setHunt(data as Hunt)
+    notify('Star found!','pos')
   }
 
   const load = async () => {
@@ -957,13 +984,24 @@ export default function AuraSquare({
         notify={notify}
       />
 
+      <div style={{display:'flex',gap:7,flexWrap:'wrap',marginBottom:10}}>
+        <button onClick={()=>setExtraPanel('word')} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #4b8069',background:'#142b22',color:'#b0edbe',fontWeight:800,cursor:'pointer'}}>🔤 Word Quest</button>
+        <button onClick={()=>{setExtraPanel('events');void loadExtras()}} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #937239',background:'#302716',color:'#f5cf75',fontWeight:800,cursor:'pointer'}}>✨ Events {hunt?(' · '+hunt.mine.length+'/3'):''}</button>
+        <button onClick={()=>setExtraPanel('pets')} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #68805a',background:'#202e1e',color:'#c9eab9',fontWeight:800,cursor:'pointer'}}>🐾 Pets</button>
+      </div>
+      {extraPanel==='word'&&<AuraWordQuest onClose={()=>setExtraPanel(null)}/>}
+      {extraPanel==='events'&&<HuntPanel hunt={hunt} onClose={()=>setExtraPanel(null)} onRefresh={()=>void loadExtras()}/>}
+      {extraPanel==='pets'&&<PetPanel userId={profile.id} pet={petMap.get(profile.id)} hasCitizen={hasCitizen} onClose={()=>setExtraPanel(null)} onSave={pet=>setPets(old=>[...old.filter(p=>p.user_id!==profile.id),...(pet?[pet]:[])])}/>}
+
       {mode === 'square' && (
         <div ref={squareRef} onPointerDown={moveMe} style={{
-          position: 'relative', height: 540, overflow: 'hidden', borderRadius: 20, border: '1px solid #3b3b3b',
+          position: 'relative', height: 690, overflow: 'hidden', borderRadius: 20, border: '1px solid #3b3b3b',
           background: '#9fba85',
           cursor: 'crosshair', userSelect: 'none',
         }}>
           <TownBackdrop giftCount={christmasGiftCount} />
+          {hasCitizen&&hunt&&[{left:9,top:29},{left:87,top:44},{left:49,top:88}].map((pos,i)=>!hunt.mine.includes(i+1)&&<button type="button" key={i} aria-label={'Collect hunt star '+(i+1)} onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void collectHunt(i+1)}} disabled={collecting} style={{position:'absolute',left:pos.left+'%',top:pos.top+'%',transform:'translate(-50%,-50%)',zIndex:170,border:'1px solid #ecd482',borderRadius:99,background:'#ffeb9877',boxShadow:'0 0 15px #f5c443',fontSize:20,width:34,height:34,cursor:'pointer'}}>⭐</button>)}
+
           <button
             onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); setTownPanel('shop') }}
@@ -986,6 +1024,7 @@ export default function AuraSquare({
           {squareProfiles.map((p, i) => {
             const pos = positions[p.id] || spreadPosition(p.id, i, squareProfiles.length)
             const citizen = citizenMap.get(p.id), t = tier(Number(p.aura))
+            const pet=petMap.get(p.id)
             const cosmetics = citizen?.cosmetics || {}
             const friendStreak = friendStreakById.get(p.id)
             const story = storyMap.get(p.id)
@@ -1011,6 +1050,7 @@ export default function AuraSquare({
                   {cosmetics.trail === 'trail_fire' && <div style={{ position: 'absolute', left: 4, right: 4, bottom: -2, display: 'flex', justifyContent: 'space-around', pointerEvents: 'none' }}>{['🔥','🔥','🔥'].map((s,n) => <span key={n} style={{ fontSize: 12, animation: `auraFire228 ${.8 + n * .11}s ease-in-out infinite` }}>{s}</span>)}</div>}
                   <div style={{ position: 'absolute', inset: '26% 10% 2%', borderRadius: '50%', boxShadow: `0 0 14px 3px ${t.glow}66` }} />
                   <AuraBody drawing={citizen?.drawing || []} size={58} clown={t.clown} cosmetics={cosmetics} />
+                  {pet&&<span title={pet.name} aria-label={pet.name+' the '+pet.pet_type} style={{position:'absolute',right:-17,bottom:1,fontSize:19,filter:'drop-shadow(0 2px 2px #0005)',pointerEvents:'none'}}>{PETS[pet.pet_type]}</span>}
                   {online.has(p.id) && <span style={{ position: 'absolute', top: 2, right: 2, width: 9, height: 9, borderRadius: '50%', background: '#22c55e', border: '2px solid #fff' }} />}
                   {t.icon && <span style={{ position: 'absolute', top: -13, left: '50%', transform: 'translateX(-50%)', fontSize: 17 }}>{t.icon}</span>}
                 </div>
@@ -1041,13 +1081,15 @@ export default function AuraSquare({
               {friendIds.has(selected.id) && <button onClick={() => beginLetter(selected.id)} style={{ flex: 1, minWidth: 105, padding: '7px 9px', borderRadius: 8, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Deliver letter</button>}
               <button onClick={() => onOpenProfile?.(selected)} style={{ flex: 1, minWidth: 96, padding: '7px 9px', borderRadius: 8, border: '1px solid #444', background: 'transparent', color: '#bbb', fontWeight: 700, cursor: 'pointer' }}>View profile</button>
             </div>}
+            {petMap.get(selected.id)&&<div style={{marginTop:6,fontSize:11,color:'#d0e2b8'}}>{PETS[petMap.get(selected.id)!.pet_type]} {petMap.get(selected.id)!.name}</div>}
             <button onClick={() => setTrophyPlayer({ id: selected.id, username: selected.username })} style={{ width: '100%', marginTop: 8, padding: '9px 12px', borderRadius: 8, border: '1px solid #806335', background: '#30261a', color: '#f8d477', fontWeight: 800, cursor: 'pointer' }}>🏆 Trophy Case</button>
+            {selected.id!==profile.id&&<button onClick={()=>setTrophyPlayer({id:profile.id,username:profile.username,rivalry:true})} style={{width:'100%',marginTop:6,padding:'8px 10px',borderRadius:8,border:'1px solid #775c8c',background:'#2d2137',color:'#e0c1f8',fontWeight:800,cursor:'pointer'}}>⚔️ Your rivalry with {selected.username}</button>}
             {selected.id !== profile.id && !friendIds.has(selected.id) && <div style={{ marginTop: 7, fontSize: 9, color: '#777' }}>Become friends to exchange letters.</div>}
           </div>}
         </div>
       )}
 
-      {trophyPlayer && <AuraTrophyCase key={trophyPlayer.id} playerId={trophyPlayer.id} username={trophyPlayer.username} onClose={() => setTrophyPlayer(null)} />}
+      {trophyPlayer && <AuraTrophyCase key={trophyPlayer.id} playerId={trophyPlayer.id} username={trophyPlayer.username} initialRivalId={trophyPlayer.rivalry?selected?.id:undefined} initialRivalName={trophyPlayer.rivalry?selected?.username:undefined} onClose={() => setTrophyPlayer(null)} />}
 
       {showGiftPanel && <div onClick={() => !giftBusy && setShowGiftPanel(false)} style={{ position: 'fixed', inset: 0, zIndex: 535, background: 'rgba(0,0,0,.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
         <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 500, maxHeight: '92vh', overflowY: 'auto', borderRadius: 18, background: '#142017', border: '1px solid #496345', color: '#f4f0df', padding: 16, boxShadow: '0 24px 70px rgba(0,0,0,.65)' }}>

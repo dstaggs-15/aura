@@ -7,6 +7,10 @@ const GAMES = [
   { type: 'ttt', name: 'Tic Tac Toe', icon: '❎' },
   { type: 'hangman', name: 'Hangman', icon: '🔤' },
   { type: 'twenty', name: '20 Questions', icon: '💭' },
+  {type:'four',name:'Four in a Row',icon:'🔴'},
+  {type:'checkers',name:'Checkers',icon:'♛'},
+  {type:'trivia',name:'Trivia Duel',icon:'🧠'},
+  {type:'fleet',name:'Fleet Hunt',icon:'⚓'},
 ] as const
 type GameType = typeof GAMES[number]['type']
 type RecordCounts = { wins: number; losses: number; draws: number }
@@ -76,11 +80,13 @@ function TrophyShelf({ wins }: { wins: number }) {
   )
 }
 
-export default function AuraTrophyCase({ playerId, username, onClose }: { playerId: string; username: string; onClose: () => void }) {
+export default function AuraTrophyCase({ playerId, username, onClose, initialRivalId, initialRivalName }: { playerId: string; username: string; onClose: () => void; initialRivalId?:string;initialRivalName?:string }) {
   const [records, setRecords] = useState<GameRecord[] | null>(null)
   const [error, setError] = useState(false)
   const [retry, setRetry] = useState(0)
-  const [selectedGame, setSelectedGame] = useState<GameType | null>(null)
+  const [selectedGame, setSelectedGame] = useState<GameType | 'word' | 'rivalries' | null>(initialRivalId?'rivalries':null)
+  const [rivalId,setRivalId]=useState<string|null>(initialRivalId||null)
+  const [wordRecord,setWordRecord]=useState<{wins:number;solved:number;played:number;history:{day:string;answer:string;prize:number}[]}|null>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
@@ -97,7 +103,8 @@ export default function AuraTrophyCase({ playerId, username, onClose }: { player
       if (!active || fetching || document.visibilityState === 'hidden') return
       fetching = true
       try {
-        const { data, error: rpcError } = await supabase.rpc('get_square_trophy_case', { p_player_id: playerId })
+        const [{ data, error: rpcError }, word] = await Promise.all([supabase.rpc('get_square_trophy_case', { p_player_id: playerId }),supabase.rpc('aura_word_trophy',{p_player_id:playerId})])
+        if(active&&word.data)setWordRecord(word.data)
         if (!active) return
         if (rpcError || !Array.isArray(data)) {
           setError(true)
@@ -128,6 +135,12 @@ export default function AuraTrophyCase({ playerId, username, onClose }: { player
   const overall = (records || []).reduce((sum, record) => ({
     wins: sum.wins + record.wins, losses: sum.losses + record.losses, draws: sum.draws + record.draws,
   }), EMPTY_RECORD)
+  const rivals=new Map<string,OpponentRecord>()
+  for(const record of records||[]) for(const opponent of record.opponents){
+    const old=rivals.get(opponent.opponent_id)
+    rivals.set(opponent.opponent_id,{...opponent,wins:opponent.wins+(old?.wins||0),losses:opponent.losses+(old?.losses||0),draws:opponent.draws+(old?.draws||0)})
+  }
+  const rival=rivalId?rivals.get(rivalId):null
   const game = GAMES.find(g => g.type === selectedGame)
   const gameRecord = records?.find(r => r.game_type === selectedGame)
   const scrollTop = () => { if (dialogRef.current) dialogRef.current.scrollTop = 0 }
@@ -155,7 +168,17 @@ export default function AuraTrophyCase({ playerId, username, onClose }: { player
           </div>}
           {!records && !error && <div role="status" style={{ padding: 32, textAlign: 'center', color: '#b6afa2' }}>Loading trophies…</div>}
 
-          {records && (game ? <>
+          {records && (selectedGame==='rivalries'?<>
+            <button style={{...btn,marginBottom:12}} onClick={()=>{setSelectedGame(null);setRivalId(null);scrollTop()}}>‹ All games</button>
+            <div style={{fontWeight:900,fontSize:17,marginBottom:10}}>⚔️ Rivalries</div>
+            {rivalId?<><button style={{...btn,marginBottom:8}} onClick={()=>setRivalId(null)}>All opponents</button><div style={{fontWeight:800,marginBottom:8}}>{username} vs {rival?.username||initialRivalName||'opponent'}</div><RecordSummary record={rival||EMPTY_RECORD} overall/>
+              <div style={{marginTop:12,fontWeight:800}}>Head-to-head by game</div>{GAMES.map(g=>{const r=records.find(x=>x.game_type===g.type)?.opponents.find(x=>x.opponent_id===rivalId)||EMPTY_RECORD;return <div key={g.type} style={{display:'flex',justifyContent:'space-between',gap:8,padding:'10px 0',borderBottom:'1px solid #3e3528',fontSize:13}}><span>{g.icon} {g.name}</span><b>{r.wins}W · {r.losses}L · {r.draws}D</b></div>})}
+            </>:<>{rivals.size===0&&<div style={smallLabel}>Play a match to start a rivalry.</div>}{[...rivals.values()].sort((a,b)=>totalPlayed(b)-totalPlayed(a)).map(r=><button key={r.opponent_id} style={{...btn,width:'100%',textAlign:'left',marginBottom:7,display:'flex',justifyContent:'space-between',gap:10}} onClick={()=>{setRivalId(r.opponent_id);scrollTop()}}><span>{r.username}</span><span>{r.wins}W · {r.losses}L · {r.draws}D ›</span></button>)}</>}
+          </>:selectedGame==='word'?<>
+            <button style={{...btn,marginBottom:12}} onClick={()=>{setSelectedGame(null);scrollTop()}}>‹ All games</button>
+            <div style={{fontWeight:900,fontSize:17,marginBottom:10}}>🔤 Aura Word Quest</div>
+            {wordRecord?<><div style={{background:'#29251a',borderRadius:10,padding:12,fontSize:13}}><b>🏆 {wordRecord.wins} daily championships</b><div style={{marginTop:5}}>{wordRecord.solved} puzzles solved · {wordRecord.played} played</div></div><TrophyShelf wins={wordRecord.wins}/><div style={{marginTop:15,fontWeight:800}}>Recent championships</div>{wordRecord.history.map(r=><div key={r.day} style={{display:'flex',justifyContent:'space-between',gap:8,padding:'9px 0',borderBottom:'1px solid #3e3528',fontSize:12}}><span>{r.day} · {r.answer.toUpperCase()}</span><b>🏆{r.prize?(' '+r.prize+' Aura'):''}</b></div>)}</>:<div style={smallLabel}>Loading word trophies…</div>}
+          </>:game ? <>
             <button type="button" style={{ ...btn, marginBottom: 12 }} onClick={() => { setSelectedGame(null); scrollTop() }}>‹ All games</button>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, fontSize: 17, fontWeight: 900 }}><span aria-hidden="true">{game.icon}</span>{game.name}</div>
             <RecordSummary record={gameRecord || EMPTY_RECORD} />
@@ -170,6 +193,9 @@ export default function AuraTrophyCase({ playerId, username, onClose }: { player
             ))}
           </> : <>
             <RecordSummary record={overall} overall />
+            <button type="button" style={{...btn,width:'100%',marginTop:10,textAlign:'left'}} onClick={()=>{setSelectedGame('rivalries');setRivalId(null);scrollTop()}}>⚔️ Rivalries · head-to-head across all games ›</button>
+            <button type="button" style={{...btn,width:'100%',marginTop:7,textAlign:'left'}} onClick={()=>{setSelectedGame('word');scrollTop()}}>🔤 Word Quest {wordRecord?('· 🏆 '+wordRecord.wins):''} ›</button>
+
             <div style={{ margin: '16px 0 8px', fontSize: 14, fontWeight: 900 }}>Games</div>
             {GAMES.map(g => {
               const record = records.find(r => r.game_type === g.type) || EMPTY_RECORD
@@ -181,7 +207,7 @@ export default function AuraTrophyCase({ playerId, username, onClose }: { player
             })}
             {totalPlayed(overall) === 0 && <div style={{ textAlign: 'center', ...smallLabel, marginTop: 12 }}>No completed games yet.</div>}
           </>)}
-          {records && <div style={{ ...smallLabel, marginTop: 13, lineHeight: 1.5 }}>Win percentage = wins ÷ completed games. Draws are not wins or losses.</div>}
+          {records && <div style={{ ...smallLabel, marginTop: 13, lineHeight: 1.5 }}>Multiplayer win percentage = wins ÷ completed games. Draws are not wins or losses. Daily word championships are counted separately.</div>}
         </div>
       </dialog>
     </>

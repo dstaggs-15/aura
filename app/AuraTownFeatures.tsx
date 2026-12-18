@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { supabase } from '@/lib/supabase'
 import type { Friendship, Profile } from '@/lib/types'
 
+import AuraArcadeGame, { ARCADE_NAMES, type ArcadeState, type GameType } from './AuraArcadeGame'
+
 export type TownPanel = 'quests' | 'shop' | 'games' | null
 
 type Quest = {
@@ -38,7 +40,8 @@ type ShopItem = {
 
 type Game = {
   id: number
-  game_type: 'rps' | 'ttt' | 'hangman' | 'twenty'
+  game_type: GameType
+  arcade_state?: ArcadeState | null
   wager: number
   status: 'pending' | 'active' | 'finished' | 'cancelled'
   role: 'challenger' | 'opponent'
@@ -61,7 +64,7 @@ type CitizenLite = {
   cosmetics?: Record<string, string | null>
 } | null
 
-const gameNames = {rps:'Rock Paper Scissors',ttt:'Tic Tac Toe',hangman:'Hangman',twenty:'20 Questions'}
+const gameNames = ARCADE_NAMES
 function WordGame({game,busy,play}: {game:Game;busy:boolean;play:(action:string,value:string)=>Promise<void>}) {
   const [entry,setEntry]=useState('')
   const state=game.word_state || {}
@@ -144,7 +147,7 @@ export default function AuraTownFeatures({
   const [games, setGames] = useState<Game[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [opponentId, setOpponentId] = useState('')
-  const [gameType, setGameType] = useState<'rps' | 'ttt' | 'hangman' | 'twenty'>('rps')
+  const [gameType, setGameType] = useState<GameType>('rps')
   const [wager, setWager] = useState('5')
   const [rpsMove, setRpsMove] = useState('rock')
   const [acceptMoves, setAcceptMoves] = useState<Record<number, string>>({})
@@ -350,6 +353,16 @@ export default function AuraTownFeatures({
     await Promise.all([loadGames(),onRefresh()])
   }
 
+  const playArcade = async (game: Game, move: number) => {
+    if (busy || !game.your_turn) return
+    setBusy('arcade-'+game.id)
+    const {data,error}=await supabase.rpc('play_arcade_game',{p_game_id:game.id,p_move:move})
+    setBusy(null)
+    if(error){notify(error.message,'neg');return}
+    sendGamePush(Number(data?.notification_id||0))
+    await Promise.all([loadGames(),onRefresh()])
+  }
+
   const resultText = (game: Game) => {
     if (game.status === 'cancelled') return game.result === 'expired' ? 'Expired · wager refunded' : 'Cancelled · wager refunded'
     if (game.status !== 'finished') return ''
@@ -481,8 +494,8 @@ export default function AuraTownFeatures({
                 <option value="">Choose friend...</option>
                 {friendProfiles.map(p => <option key={p.id} value={p.id}>{p.username}</option>)}
               </select>
-              <select value={gameType} onChange={e => setGameType(e.target.value as 'rps' | 'ttt' | 'hangman' | 'twenty')} style={{ padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }}>
-                <option value="rps">RPS</option><option value="ttt">Tic Tac Toe</option><option value="hangman">Hangman</option><option value="twenty">20 Questions</option>
+              <select value={gameType} onChange={e => setGameType(e.target.value as GameType)} style={{ padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }}>
+                {Object.entries(gameNames).map(([key,name])=><option key={key} value={key}>{name}</option>)}
               </select>
             </div>
             {(gameType==='hangman'||gameType==='twenty') && <div style={{marginTop:9}}><input type="password" autoComplete="off" maxLength={gameType==='hangman'?20:60} value={secret} onChange={e=>setSecret(e.target.value)} placeholder={gameType==='hangman'?'Secret word (4–20 letters)':'Secret answer (2–60 characters)'} style={{width:'100%',boxSizing:'border-box',padding:10,borderRadius:8,background:'#111',color:'#eee',border:'1px solid #4a4051',fontSize:16}}/><div style={{fontSize:11,color:'#bba7cf',marginTop:6}}>{gameType==='hangman'?'Your friend guesses letters before six mistakes.':'Your friend asks up to 20 yes/no questions or guesses. Answer truthfully. Exact answer wins.'}</div></div>}
@@ -515,6 +528,7 @@ export default function AuraTownFeatures({
 
               {game.status === 'pending' && game.role === 'challenger' && <button onClick={() => cancelGame(game)} style={{ marginTop: 8, width: '100%', padding: '6px 9px', borderRadius: 8, border: '1px solid #4d4d4d', background: 'transparent', color: '#aaa', fontWeight: 700, cursor: 'pointer' }}>Cancel challenge & refund wager</button>}
 
+              {game.arcade_state && (game.status==='active'||game.status==='finished') && <AuraArcadeGame type={game.game_type} state={game.arcade_state} side={game.role==='challenger'?1:2} active={game.status==='active'} yourTurn={game.your_turn} busy={!!busy} play={move=>playArcade(game,move)} />}
               {(game.game_type==='hangman'||game.game_type==='twenty') && (game.status==='active'||game.status==='finished') && <WordGame game={game} busy={!!busy} play={(action,value)=>playWord(game,action,value)}/>}
               {game.game_type === 'ttt' && (game.status === 'active' || game.status === 'finished') && <div style={{marginTop:12}}>
                 <div style={{textAlign:'center',padding:8,borderRadius:9,background:'#282033',color:'#e2c8ff',fontWeight:800,fontSize:12,marginBottom:10}}>{game.status==='finished'?resultText(game):game.your_turn?'Your turn':`Waiting for ${game.opponent_username}`} · You are {game.role==='challenger'?'X':'O'}</div>

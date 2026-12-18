@@ -222,6 +222,29 @@ const renderText = (text: string, color = '#ccc', onHashtag?: (tag: string) => v
   )
 }
 
+// A share is a private deep link; never embed post text or pictures in
+// Messages, URL parameters, or unauthenticated link-preview metadata.
+const requestedPostId = (): number | null => {
+  if (typeof window === 'undefined') return null
+  const value = new URLSearchParams(window.location.search).get('post')
+  const id = value && /^\d{1,16}$/.test(value) ? Number(value) : 0
+  return Number.isSafeInteger(id)&&id>0?id:null
+}
+const authPostPath = () => { const id=requestedPostId(); return id?'/auth?post='+id:'/auth' }
+function PostShare({id}:{id:number}){
+  const [copied,setCopied]=useState(false)
+  const share=async()=>{
+    const url=new URL('/?post='+id,window.location.origin).href
+    if(navigator.share){
+      try{await navigator.share({title:'Aura post',url});return}
+      catch(error){if(error instanceof DOMException&&error.name==='AbortError')return}
+    }
+    try{await navigator.clipboard.writeText(url);setCopied(true)}
+    catch{window.prompt('Copy this private Aura post link:',url)}
+  }
+  return <button type="button" onClick={()=>void share()} aria-label="Share post" style={{padding:'9px 12px',background:'transparent',border:'none',color:copied?'#8ddeb0':S.text2,fontSize:12,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>{copied?'✓ Copied':'↗ Share'}</button>
+}
+
 const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount, isCommentsOpen, tags, calloutTargetIds, commentVotes, postVotes, onVote, onCommentVote, onOpenProfile, onToggleComments, onComment, onEdit, onLoadVotes, onHashtag }: {
   post: any; profile: any; profiles: any[]; myVote: number | undefined;
   comments: any[]; commentCount: number; isCommentsOpen: boolean; tags: string[]; calloutTargetIds: string[]; commentVotes: Record<number, number>; postVotes: any[];
@@ -422,9 +445,12 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
             : postVotes.map((v: any) => { const vp=profiles.find((p:any)=>p.id===v.voter_id); return <div key={v.voter_id} style={{ display:'flex',justifyContent:'space-between',padding:'4px 0' }}><span style={{ color: vp ? usernameColor(vp) : S.text2 }}>@{vp?.username || 'user'}</span><b style={{ color:v.value>=0?S.blue:S.red }}>{fmtAura(v.value)}</b></div> })}
       </div>}
       <div style={{ borderTop: `1px solid ${S.border}` }}>
-        <button onClick={() => onToggleComments(post.id)} style={{ width: '100%', padding: '10px 16px', background: 'transparent', border: 'none', color: S.text3, fontSize: 12, cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:4}}>
+        <button onClick={() => onToggleComments(post.id)} style={{ flex:1, padding: '10px 16px', background: 'transparent', border: 'none', color: S.text3, fontSize: 12, cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 6 }}>
           💬 {commentCount > 0 ? `${commentCount} comment${commentCount !== 1 ? 's' : ''}` : 'Add a comment'} {isCommentsOpen ? '▲' : '▼'}
         </button>
+        <PostShare id={post.id}/>
+        </div>
         {isCommentsOpen && (
           <div style={{ padding: '0 16px 14px' }}>
             {comments.length === 0 && <p style={{ fontSize: 12, color: S.text3, marginBottom: 10 }}>No comments yet.</p>}
@@ -491,6 +517,8 @@ export default function Home() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [posts, setPosts] = useState<Post[]>([])
+  const [sharedPostId,setSharedPostId]=useState<number|null>(null)
+  const [sharedLoaded,setSharedLoaded]=useState(false)
   const [myVotes, setMyVotes] = useState<Record<number, number>>({})
   const [commentCounts, setCommentCounts] = useState<Record<number, number>>({})
   const [postTags, setPostTags] = useState<Record<number, string[]>>({})
@@ -571,8 +599,9 @@ export default function Home() {
   const realtimeReloadTimer = useRef<any>(null)
 
   useEffect(() => {
+    setSharedPostId(requestedPostId())
     supabase.auth.getUser().then(({ data }) => {
-      if (!data.user) { window.location.href = '/auth'; return }
+      if (!data.user) { window.location.href = authPostPath(); return }
       loadAll(data.user.id)
     })
   }, [])
@@ -663,12 +692,21 @@ export default function Home() {
         const myProf = visible.find((p: Profile) => p.id === uid)
         if (!myProf) {
           await supabase.auth.signOut()
-          window.location.href = '/auth'
+          window.location.href = authPostPath()
           return
         }
         setProfile(myProf)
       }
-      if (ps) setPosts(ps)
+      // A direct link can point beyond the normal feed page. Fetch exactly
+      // that row through the caller's existing posts RLS, not a public API.
+      const target=requestedPostId()
+      if(ps){
+        if(target&&!ps.some((p:Post)=>p.id===target)){
+          const {data:one}=await supabase.from('posts').select('*').eq('id',target).maybeSingle()
+          setPosts(one?[...ps,one as Post]:ps)
+        }else setPosts(ps)
+      }
+      if(target)setSharedLoaded(true)
       if (bucket) setTaxBucket(Number(bucket.amount) || 0)
       if (vs) { const m: Record<number, number> = {}; vs.forEach((v: any) => m[v.post_id] = v.value); setMyVotes(m) }
       if (counts) { const m: Record<number, number> = {}; counts.forEach((x: any) => m[x.post_id] = Number(x.count)); setCommentCounts(m) }
@@ -1178,6 +1216,9 @@ export default function Home() {
     .filter(p => requiredVoteSet.has(p.id) || (activeHashtag ? hasHashtag(p.text, activeHashtag) : true))
     .sort((a, b) => Number(requiredVoteSet.has(b.id)) - Number(requiredVoteSet.has(a.id)) || (filter === 'trending' ? b.aura - a.aura : new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || b.id-a.id))
 
+  const sharedPost=sharedPostId?posts.find(p=>p.id===sharedPostId&&profiles.some(u=>u.id===p.user_id)):undefined
+  const returnToFeed=()=>{setSharedPostId(null);window.history.replaceState({},'',window.location.pathname);window.scrollTo({top:0,behavior:'smooth'})}
+
   const getBadges = (p: any) => {
     const b = ['🌐 Joined']
     if (p.aura >= 2000) b.push('🎩 godfather Aura')
@@ -1493,7 +1534,15 @@ export default function Home() {
 
       <div style={{ maxWidth: tab === 'square' ? 820 : 600, margin: '0 auto', padding: 14 }}>
 
-        {tab === 'feed' && <>
+        {tab==='feed'&&sharedPostId!==null&&<>
+          <Card style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:12,marginBottom:10}}>
+            <div><div style={{fontWeight:800}}>Shared Aura post</div><div style={{fontSize:11,color:S.text3}}>Members only · original visibility rules apply</div></div>
+            <button onClick={returnToFeed} style={{padding:'7px 10px',border:'1px solid '+S.border2,borderRadius:8,color:S.text2,background:S.card2,cursor:'pointer'}}>Back to feed</button>
+          </Card>
+          {sharedPost?<PostCard post={sharedPost} profile={profile} profiles={profiles} myVote={myVotes[sharedPost.id]}
+            comments={comments[sharedPost.id]||[]} commentCount={commentCounts[sharedPost.id]||0} isCommentsOpen={openComments[sharedPost.id]||false} tags={postTags[sharedPost.id]||[]} calloutTargetIds={postCalloutTargets[sharedPost.id]||[]} commentVotes={commentVotes} postVotes={allPostVotes.filter(v=>v.post_id===sharedPost.id)} onVote={handleVote} onCommentVote={handleCommentVote} onOpenProfile={setModalProfile} onToggleComments={handleToggleComments} onComment={handleComment} onEdit={handleEditPost} onLoadVotes={loadVotesForPost} onHashtag={tag=>{returnToFeed();setActiveHashtag(normalizeHashtag(tag));setFilter('recent')}}/>:<Card style={{padding:24,textAlign:'center',color:S.text2}}>{sharedLoaded?'This post is unavailable or not shared with you.':'Loading shared post…'}</Card>}
+        </>}
+        {tab === 'feed' && sharedPostId===null && <>
           {composing ? (
             <Card style={{ padding: 16, marginBottom: 10 }}>
               <div style={{ display: 'flex', gap: 11, marginBottom: 12 }}>

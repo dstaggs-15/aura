@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Aura",
   description: "Private Aura social app",
+  openGraph: { title: "Aura · Members only", description: "Sign in to Aura to view this private link.", type: "website", images: [{url:"https://aura-one-pink.vercel.app/icon-192.png",width:192,height:192,alt:"Aura"}] },
   robots: { index: false, follow: false, nocache: true },
   manifest: "/manifest.json",
   appleWebApp: {
