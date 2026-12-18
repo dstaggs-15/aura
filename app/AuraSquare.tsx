@@ -7,7 +7,7 @@ import type { Friendship, Profile } from '@/lib/types'
 import AuraTownFeatures, { type TownPanel } from './AuraTownFeatures'
 import AuraTrophyCase from './AuraTrophyCase'
 import AuraWordQuest from './AuraWordQuest'
-import { PETS, PetPanel, type Pet, type Hunt } from './AuraSquareExtras'
+import { PETS, PetPanel, PetVisitPanel, SquarePanel, type Pet, type Hunt } from './AuraSquareExtras'
 
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
@@ -371,6 +371,10 @@ export default function AuraSquare({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [trophyPlayer, setTrophyPlayer] = useState<{ id: string; username: string; rivalry?: boolean } | null>(null)
   const [pets, setPets] = useState<Pet[]>([])
+  const [petsReady,setPetsReady] = useState(false)
+  const [petsLoadError,setPetsLoadError] = useState(false)
+  const [petVisitorId,setPetVisitorId] = useState<string|null>(null)
+  const petLoadSequence = useRef(0)
   const [hunt, setHunt] = useState<Hunt | null>(null)
   const [extraPanel,setExtraPanel] = useState<'word'|'pets'|null>(null)
   const [collecting,setCollecting] = useState(false)
@@ -431,7 +435,16 @@ export default function AuraSquare({
   const citizenMap = useMemo(() => new Map(citizens.map(c => [c.user_id, c])), [citizens])
   const squareProfiles = useMemo(() => profiles.filter(p => citizenMap.has(p.id)), [profiles, citizenMap])
   const hasCitizen = citizenMap.has(profile.id)
-  const petMap = useMemo(() => new Map(pets.map(p => [p.user_id,p])), [pets])
+  const petMap = useMemo(() => {
+    const map = new Map<string, Pet[]>()
+    for (const pet of pets) {
+      const list = map.get(pet.user_id) || []
+      list.push(pet)
+      map.set(pet.user_id,list)
+    }
+    return map
+  }, [pets])
+  const petVisitor = profiles.find(p=>p.id===petVisitorId)
   const squareOnlineCount = Array.from(online).filter(id => citizenMap.has(id)).length
   const friendStreakById = useMemo(() => {
     const map = new Map<string, FriendStreak>()
@@ -468,9 +481,15 @@ export default function AuraSquare({
     if (data) setGiftState(data as ChristmasGiftState)
   }
 
+  const loadPets = async () => {
+    const sequence = ++petLoadSequence.current
+    const {data,error} = await supabase.rpc('list_square_pets')
+    if(error){console.warn('Aura pets:',error.message);if(sequence===petLoadSequence.current)setPetsLoadError(true);return false}
+    if(sequence===petLoadSequence.current && Array.isArray(data)){setPets(data as Pet[]);setPetsReady(true);setPetsLoadError(false)}
+    return Array.isArray(data)
+  }
   const loadExtras = async () => {
-    const [p,h]=await Promise.all([supabase.from('square_pets').select('user_id,pet_type,name,updated_at'),supabase.rpc('get_square_hunt')])
-    if(p.data) setPets(p.data as Pet[])
+    const [,h]=await Promise.all([loadPets(),supabase.rpc('get_square_hunt')])
     if(h.data) setHunt(h.data as Hunt)
   }
   useEffect(()=>{
@@ -478,6 +497,12 @@ export default function AuraSquare({
     const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void loadExtras()},120000)
     return()=>window.clearInterval(timer)
   },[profile.id])
+  useEffect(()=>{
+    if(extraPanel!=='pets'&&!petVisitorId)return
+    void loadPets()
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void loadPets()},15000)
+    return()=>window.clearInterval(timer)
+  },[extraPanel,petVisitorId])
   const collectHunt = async (token:number) => {
     if(!hunt||!hasCitizen||collecting||hunt.mine.includes(token))return
     setCollecting(true)
@@ -988,7 +1013,10 @@ export default function AuraSquare({
       />
 
       {extraPanel==='word'&&<AuraWordQuest onClose={()=>setExtraPanel(null)}/>}
-      {extraPanel==='pets'&&<PetPanel userId={profile.id} pet={petMap.get(profile.id)} hasCitizen={hasCitizen} onClose={()=>setExtraPanel(null)} onSave={pet=>setPets(old=>[...old.filter(p=>p.user_id!==profile.id),...(pet?[pet]:[])])}/>}
+      {extraPanel==='pets'&&!petsReady&&<SquarePanel title="🐾 My pets" onClose={()=>setExtraPanel(null)}>{petsLoadError?<button onClick={()=>void loadPets()}>Could not load pets · Retry</button>:'Loading pets…'}</SquarePanel>}
+      {extraPanel==='pets'&&petsReady&&<PetPanel pets={petMap.get(profile.id)||[]} hasCitizen={hasCitizen} balance={Number(profile.aura)||0} onClose={()=>setExtraPanel(null)} onRefresh={loadPets} notify={notify}/>}
+      {petVisitor&&!petsReady&&<SquarePanel title={petVisitor.username+'’s pets'} onClose={()=>setPetVisitorId(null)}>{petsLoadError?<button onClick={()=>void loadPets()}>Could not load pets · Retry</button>:'Loading pets…'}</SquarePanel>}
+      {petVisitor&&petsReady&&<PetVisitPanel key={petVisitor.id} username={petVisitor.username} pets={(petMap.get(petVisitor.id)||[]).filter(p=>p.is_visible)} onClose={()=>setPetVisitorId(null)} onRefresh={loadPets}/>}
 
       {mode === 'square' && (
         <div ref={squareRef} onPointerDown={moveMe} style={{
@@ -1021,7 +1049,7 @@ export default function AuraSquare({
           {squareProfiles.map((p, i) => {
             const pos = positions[p.id] || spreadPosition(p.id, i, squareProfiles.length)
             const citizen = citizenMap.get(p.id), t = tier(Number(p.aura))
-            const pet=petMap.get(p.id)
+            const companions=(petMap.get(p.id)||[]).filter(pet=>pet.is_visible)
             const cosmetics = citizen?.cosmetics || {}
             const friendStreak = friendStreakById.get(p.id)
             const story = storyMap.get(p.id)
@@ -1047,7 +1075,7 @@ export default function AuraSquare({
                   {cosmetics.trail === 'trail_fire' && <div style={{ position: 'absolute', left: 4, right: 4, bottom: -2, display: 'flex', justifyContent: 'space-around', pointerEvents: 'none' }}>{['🔥','🔥','🔥'].map((s,n) => <span key={n} style={{ fontSize: 12, animation: `auraFire228 ${.8 + n * .11}s ease-in-out infinite` }}>{s}</span>)}</div>}
                   <div style={{ position: 'absolute', inset: '26% 10% 2%', borderRadius: '50%', boxShadow: `0 0 14px 3px ${t.glow}66` }} />
                   <AuraBody drawing={citizen?.drawing || []} size={58} clown={t.clown} cosmetics={cosmetics} />
-                  {pet&&<span title={pet.name} aria-label={pet.name+' the '+pet.pet_type} style={{position:'absolute',right:-17,bottom:1,fontSize:19,filter:'drop-shadow(0 2px 2px #0005)',pointerEvents:'none'}}>{PETS[pet.pet_type]}</span>}
+                  {companions.length>0&&<span title={companions.map(pet=>pet.name).join(', ')} aria-label={companions.map(pet=>pet.name+' the '+pet.pet_type).join(', ')} style={{position:'absolute',right:-27,bottom:1,width:40,display:'flex',justifyContent:'center',flexWrap:'wrap',lineHeight:1,fontSize:companions.length===1?19:15,filter:'drop-shadow(0 2px 2px #0005)',pointerEvents:'none'}}>{companions.map(pet=><span key={pet.id}>{PETS[pet.pet_type]}</span>)}</span>}
                   {online.has(p.id) && <span style={{ position: 'absolute', top: 2, right: 2, width: 9, height: 9, borderRadius: '50%', background: '#22c55e', border: '2px solid #fff' }} />}
                   {t.icon && <span style={{ position: 'absolute', top: -13, left: '50%', transform: 'translateX(-50%)', fontSize: 17 }}>{t.icon}</span>}
                 </div>
@@ -1078,7 +1106,7 @@ export default function AuraSquare({
               {friendIds.has(selected.id) && <button onClick={() => beginLetter(selected.id)} style={{ flex: 1, minWidth: 105, padding: '7px 9px', borderRadius: 8, border: 0, background: '#3b82f6', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Deliver letter</button>}
               <button onClick={() => onOpenProfile?.(selected)} style={{ flex: 1, minWidth: 96, padding: '7px 9px', borderRadius: 8, border: '1px solid #444', background: 'transparent', color: '#bbb', fontWeight: 700, cursor: 'pointer' }}>View profile</button>
             </div>}
-            {petMap.get(selected.id)&&<div style={{marginTop:6,fontSize:11,color:'#d0e2b8'}}>{PETS[petMap.get(selected.id)!.pet_type]} {petMap.get(selected.id)!.name}</div>}
+            <button onClick={()=>{if(selected.id===profile.id)setExtraPanel('pets');else setPetVisitorId(selected.id)}} style={{width:'100%',marginTop:8,padding:'8px 10px',borderRadius:8,border:'1px solid #68805a',background:'#202e1e',color:'#c9eab9',fontWeight:800,cursor:'pointer'}}>{selected.id===profile.id?'🐾 My pets':'🐾 View & vote on pets'} ({(petMap.get(selected.id)||[]).filter(p=>selected.id===profile.id||p.is_visible).length})</button>
             <button onClick={() => setTrophyPlayer({ id: selected.id, username: selected.username })} style={{ width: '100%', marginTop: 8, padding: '9px 12px', borderRadius: 8, border: '1px solid #806335', background: '#30261a', color: '#f8d477', fontWeight: 800, cursor: 'pointer' }}>🏆 Trophy Case</button>
             {selected.id!==profile.id&&<button onClick={()=>setTrophyPlayer({id:profile.id,username:profile.username,rivalry:true})} style={{width:'100%',marginTop:6,padding:'8px 10px',borderRadius:8,border:'1px solid #775c8c',background:'#2d2137',color:'#e0c1f8',fontWeight:800,cursor:'pointer'}}>⚔️ Your rivalry with {selected.username}</button>}
             {selected.id !== profile.id && !friendIds.has(selected.id) && <div style={{ marginTop: 7, fontSize: 9, color: '#777' }}>Become friends to exchange letters.</div>}
