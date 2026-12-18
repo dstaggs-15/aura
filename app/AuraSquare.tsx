@@ -7,7 +7,7 @@ import type { Friendship, Profile } from '@/lib/types'
 import AuraTownFeatures, { type TownPanel } from './AuraTownFeatures'
 import AuraTrophyCase from './AuraTrophyCase'
 import AuraWordQuest from './AuraWordQuest'
-import { PETS, PetPanel, HuntPanel, type Pet, type Hunt } from './AuraSquareExtras'
+import { PETS, PetPanel, type Pet, type Hunt } from './AuraSquareExtras'
 
 type Point = { x: number; y: number }
 type Stroke = { color: string; width: number; points: Point[] }
@@ -372,7 +372,7 @@ export default function AuraSquare({
   const [trophyPlayer, setTrophyPlayer] = useState<{ id: string; username: string; rivalry?: boolean } | null>(null)
   const [pets, setPets] = useState<Pet[]>([])
   const [hunt, setHunt] = useState<Hunt | null>(null)
-  const [extraPanel,setExtraPanel] = useState<'word'|'pets'|'events'|null>(null)
+  const [extraPanel,setExtraPanel] = useState<'word'|'pets'|null>(null)
   const [collecting,setCollecting] = useState(false)
   const [composeTo, setComposeTo] = useState<string | null>(null)
   const [replyTo, setReplyTo] = useState<number | null>(null)
@@ -975,22 +975,19 @@ export default function AuraSquare({
 
       <AuraTownFeatures
         panel={townPanel}
-        setPanel={setTownPanel}
+        setPanel={panel=>{setTownPanel(panel);if(panel==='quests'){setMode('square');void loadExtras()}}}
         profile={profile}
         profiles={profiles}
         friendships={friendships}
         citizen={citizenMap.get(profile.id) || null}
+        hunt={hunt}
+        onRefreshHunt={()=>void loadExtras()}
+        onOpenWord={()=>{setMode('square');setExtraPanel('word')}}
         onRefresh={load}
         notify={notify}
       />
 
-      <div style={{display:'flex',gap:7,flexWrap:'wrap',marginBottom:10}}>
-        <button onClick={()=>{setMode('square');setExtraPanel('word')}} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #4b8069',background:'#142b22',color:'#b0edbe',fontWeight:800,cursor:'pointer'}}>🔤 Word Quest{hunt?.word_ties?(' · ⚡ '+hunt.word_ties):''}</button>
-        <button onClick={()=>{setMode('square');setExtraPanel('events');void loadExtras()}} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #937239',background:'#302716',color:'#f5cf75',fontWeight:800,cursor:'pointer'}}>✨ Events {hunt?(' · '+hunt.mine.length+'/3'):''}</button>
-        <button onClick={()=>{setMode('square');setExtraPanel('pets')}} style={{flex:1,minWidth:105,padding:'9px 10px',borderRadius:9,border:'1px solid #68805a',background:'#202e1e',color:'#c9eab9',fontWeight:800,cursor:'pointer'}}>🐾 Pets</button>
-      </div>
       {extraPanel==='word'&&<AuraWordQuest onClose={()=>setExtraPanel(null)}/>}
-      {extraPanel==='events'&&<HuntPanel hunt={hunt} onClose={()=>setExtraPanel(null)} onRefresh={()=>void loadExtras()}/>}
       {extraPanel==='pets'&&<PetPanel userId={profile.id} pet={petMap.get(profile.id)} hasCitizen={hasCitizen} onClose={()=>setExtraPanel(null)} onSave={pet=>setPets(old=>[...old.filter(p=>p.user_id!==profile.id),...(pet?[pet]:[])])}/>}
 
       {mode === 'square' && (
@@ -1212,7 +1209,10 @@ export default function AuraSquare({
       </div>}
 
       {mode === 'customize' && <div style={{ background: '#161616', border: '1px solid #333', borderRadius: 18, padding: 16 }}>
-        <div style={{ fontSize: 18, fontWeight: 800 }}>Customize your Aura</div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <div style={{ fontSize: 18, fontWeight: 800 }}>Customize your Aura</div>
+          <button type="button" onClick={()=>setExtraPanel('pets')} style={{padding:'8px 11px',borderRadius:9,border:'1px solid #68805a',background:'#202e1e',color:'#c9eab9',fontWeight:800,cursor:'pointer'}}>🐾 Pets</button>
+        </div>
         <div style={{ fontSize: 11, color: '#777', lineHeight: 1.45, margin: '3px 0 13px' }}>Draw clothes, hair, a face, a hat, or anything else directly over the black citizen.</div>
         <div className="aura-custom-grid-227" style={{ display: 'grid', gridTemplateColumns: 'minmax(270px,360px) 1fr', gap: 16 }}>
           <div>

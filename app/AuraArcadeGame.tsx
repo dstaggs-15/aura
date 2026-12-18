@@ -1,7 +1,7 @@
 import {useState} from 'react'
-export const ARCADE_NAMES={rps:'Rock Paper Scissors',ttt:'Tic Tac Toe',hangman:'Hangman',twenty:'20 Questions',four:'Four in a Row',checkers:'Checkers',trivia:'Trivia Duel',fleet:'Fleet Hunt'} as const
+export const ARCADE_NAMES={rps:'Rock Paper Scissors',ttt:'Tic Tac Toe',hangman:'Hangman',twenty:'20 Questions',four:'Four in a Row',checkers:'Checkers',fleet:'Fleet Hunt'} as const
 export type GameType=keyof typeof ARCADE_NAMES
-export type ArcadeState={board?:number[];moves?:number[];forced?:number|null;round?:number;score1?:number;score2?:number;question?:{question:string;options:string[]}|null;own?:number[];incoming?:number[];shots?:number[]}
+export type ArcadeState={board?:number[];moves?:number[];forced?:number|null;own?:number[];incoming?:number[];shots?:number[]}
 const button={border:'1px solid #5b5070',background:'#2b243b',color:'#f1e9ff',borderRadius:8,padding:8,fontWeight:800,cursor:'pointer'}
 const pieceColor=(v:number)=>v===1||v===3?'#f86f70':v===2||v===4?'#f5cd63':'#20202a'
 export default function AuraArcadeGame({type,state,side,active,yourTurn,busy,play}:{type:GameType;state:ArcadeState;side:1|2;active:boolean;yourTurn:boolean;busy:boolean;play:(move:number)=>Promise<void>}){
@@ -22,10 +22,6 @@ export default function AuraArcadeGame({type,state,side,active,yourTurn,busy,pla
   <div style={{fontSize:12,marginBottom:8,textAlign:'center'}}>You are {side===1?'🔴 red':'🟡 gold'}. Captures are required. Jump again when possible.</div>
   <div style={{display:'grid',gridTemplateColumns:'repeat(8,minmax(0,1fr))',border:'3px solid #554436',borderRadius:9,overflow:'hidden'}}>{Array.from({length:64},(_,visual)=>{const i=side===1?visual:63-visual,p=board[i]||0,dark=(Math.floor(i/8)+i%8)%2===1,src=legal.some(m=>Math.floor(m/64)===i),dest=destinations.includes(i);return <button type="button" key={visual} aria-label={'Square '+(i+1)+(p?' piece '+p:'')+(dest?', legal destination':'')} disabled={!canPlay||(!src&&!dest)} onClick={()=>{if(dest&&source!==null){setSelected(null);void play(source*64+i)}else if(src)setSelected(i)}} style={{aspectRatio:1,padding:0,border:'none',background:source===i?'#b19a60':dest?'#6da96e':dark?'#765a43':'#d3b793',display:'grid',placeItems:'center',cursor:canPlay&&(src||dest)?'pointer':'default'}}>{p>0&&<span style={{width:'76%',aspectRatio:1,borderRadius:'50%',background:pieceColor(p),border:src?'2px solid #fff9':'2px solid #0003',boxShadow:'0 2px 3px #0005',display:'grid',placeItems:'center',fontSize:14,color:'#352211'}}>{p>2?'♛':''}</span>}{dest&&p===0&&<span style={{fontSize:18,color:'#173b1d'}}>●</span>}</button>})}</div>
   {state.forced!=null&&yourTurn&&<div style={{fontSize:12,marginTop:8,color:'#e7d3a4'}}>Continue the capture with the same piece.</div>}
- </>}
- {type==='trivia'&&<>
-  <div style={{display:'flex',justifyContent:'space-between',padding:9,background:'#332740',borderRadius:10,marginBottom:10,fontSize:13}}><b>You: {side===1?state.score1:state.score2}</b><b>Opponent: {side===1?state.score2:state.score1}</b></div>
-  {active&&state.question&&<><div style={{fontSize:11,color:'#c8b6dd'}}>Question {state.round} of 5</div><div style={{fontWeight:800,fontSize:15,margin:'7px 0 10px'}}>{state.question.question}</div><div style={{display:'grid',gap:6}}>{state.question.options.map((s,i)=><button type="button" key={i} disabled={!canPlay} style={{...button,opacity:canPlay?1:.65,textAlign:'left'}} onClick={()=>void play(i)}>{s}</button>)}</div></>}
  </>}
  {type==='fleet'&&<>
   <div style={{fontSize:12,color:'#b2c5da',marginBottom:8}}>Your three ships are deployed automatically. Find all seven occupied squares in your opponent’s waters before they find yours.</div>

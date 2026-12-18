@@ -9,7 +9,6 @@ const GAMES = [
   { type: 'twenty', name: '20 Questions', icon: '💭' },
   {type:'four',name:'Four in a Row',icon:'🔴'},
   {type:'checkers',name:'Checkers',icon:'♛'},
-  {type:'trivia',name:'Trivia Duel',icon:'🧠'},
   {type:'fleet',name:'Fleet Hunt',icon:'⚓'},
 ] as const
 type GameType = typeof GAMES[number]['type']
@@ -176,7 +175,7 @@ export default function AuraTrophyCase({ playerId, username, onClose, initialRiv
             </>:<>{rivals.size===0&&<div style={smallLabel}>Play a match to start a rivalry.</div>}{[...rivals.values()].sort((a,b)=>totalPlayed(b)-totalPlayed(a)).map(r=><button key={r.opponent_id} style={{...btn,width:'100%',textAlign:'left',marginBottom:7,display:'flex',justifyContent:'space-between',gap:10}} onClick={()=>{setRivalId(r.opponent_id);scrollTop()}}><span>{r.username}</span><span>{r.wins}W · {r.losses}L · {r.draws}D ›</span></button>)}</>}
           </>:selectedGame==='word'?<>
             <button style={{...btn,marginBottom:12}} onClick={()=>{setSelectedGame(null);scrollTop()}}>‹ All games</button>
-            <div style={{fontWeight:900,fontSize:17,marginBottom:10}}>🔤 Aura Word Quest</div>
+            <div style={{fontWeight:900,fontSize:17,marginBottom:10}}>🔤 Wordle?</div>
             {wordRecord?<><div style={{background:'#29251a',borderRadius:10,padding:12,fontSize:13}}><b>🏆 {wordRecord.wins} daily championships</b><div style={{marginTop:5}}>{wordRecord.solved} puzzles solved · {wordRecord.played} played</div></div><TrophyShelf wins={wordRecord.wins}/><div style={{marginTop:15,fontWeight:800}}>Recent championships</div>{wordRecord.history.map(r=><div key={r.day} style={{display:'flex',justifyContent:'space-between',gap:8,padding:'9px 0',borderBottom:'1px solid #3e3528',fontSize:12}}><span>{r.day} · {r.answer.toUpperCase()}</span><b>🏆{r.prize?(' '+r.prize+' Aura'):''}</b></div>)}</>:<div style={smallLabel}>Loading word trophies…</div>}
           </>:game ? <>
             <button type="button" style={{ ...btn, marginBottom: 12 }} onClick={() => { setSelectedGame(null); scrollTop() }}>‹ All games</button>
@@ -194,7 +193,7 @@ export default function AuraTrophyCase({ playerId, username, onClose, initialRiv
           </> : <>
             <RecordSummary record={overall} overall />
             <button type="button" style={{...btn,width:'100%',marginTop:10,textAlign:'left'}} onClick={()=>{setSelectedGame('rivalries');setRivalId(null);scrollTop()}}>⚔️ Rivalries · head-to-head across all games ›</button>
-            <button type="button" style={{...btn,width:'100%',marginTop:7,textAlign:'left'}} onClick={()=>{setSelectedGame('word');scrollTop()}}>🔤 Word Quest {wordRecord?('· 🏆 '+wordRecord.wins):''} ›</button>
+            <button type="button" style={{...btn,width:'100%',marginTop:7,textAlign:'left'}} onClick={()=>{setSelectedGame('word');scrollTop()}}>🔤 Wordle? {wordRecord?('· 🏆 '+wordRecord.wins):''} ›</button>
 
             <div style={{ margin: '16px 0 8px', fontSize: 14, fontWeight: 900 }}>Games</div>
             {GAMES.map(g => {

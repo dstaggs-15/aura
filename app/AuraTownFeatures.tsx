@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase'
 import type { Friendship, Profile } from '@/lib/types'
 
 import AuraArcadeGame, { ARCADE_NAMES, type ArcadeState, type GameType } from './AuraArcadeGame'
+import { HuntProgress, type Hunt } from './AuraSquareExtras'
 
 export type TownPanel = 'quests' | 'shop' | 'games' | null
 
@@ -127,6 +128,9 @@ export default function AuraTownFeatures({
   profiles,
   friendships,
   citizen,
+  hunt,
+  onRefreshHunt,
+  onOpenWord,
   onRefresh,
   notify,
 }: {
@@ -136,6 +140,9 @@ export default function AuraTownFeatures({
   profiles: Profile[]
   friendships: Friendship[]
   citizen: CitizenLite
+  hunt: Hunt | null
+  onRefreshHunt: () => void
+  onOpenWord: () => void
   onRefresh: () => Promise<void>
   notify: (message: string, type?: string) => void
 }) {
@@ -187,7 +194,7 @@ export default function AuraTownFeatures({
   const loadGames = async () => {
     const { data, error } = await supabase.rpc('list_square_games')
     if (error) return console.warn('Aura Square games:', error.message)
-    setGames((data || []) as Game[])
+    setGames(((data || []) as Game[]).filter(game => Object.prototype.hasOwnProperty.call(gameNames, game.game_type)))
   }
 
   const loadUnreadGameAlerts = async () => {
@@ -381,20 +388,22 @@ export default function AuraTownFeatures({
   return (
     <>
       <div style={{ display: 'flex', gap: 7, marginBottom: 10, flexWrap: 'wrap' }}>
-        <button onClick={() => setPanel('quests')} style={{ flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #456b91', background: '#132238', color: '#9cc7ff', fontWeight: 800, cursor: 'pointer' }}>✓ Quests</button>
+        <button onClick={() => setPanel('quests')} style={{ flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #456b91', background: '#132238', color: '#9cc7ff', fontWeight: 800, cursor: 'pointer' }}>✓ Quests &amp; Events</button>
         <button onClick={() => setPanel('shop')} style={{ flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #7a6231', background: '#2a2313', color: '#f3d17e', fontWeight: 800, cursor: 'pointer' }}>🛍 Aura Shop</button>
         <button onClick={openGames} style={{ position: 'relative', flex: 1, minWidth: 92, padding: '8px 10px', borderRadius: 10, border: '1px solid #674786', background: '#21152f', color: '#d5a8ff', fontWeight: 800, cursor: 'pointer' }}>
           🎮 Games
           {unreadGameAlerts > 0 && <span style={{ position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, padding: '0 4px', borderRadius: 99, background: '#ef4444', color: '#fff', border: '2px solid #0d0d0d', fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unreadGameAlerts}</span>}
         </button>
+        <button onClick={onOpenWord} style={{flex:1,minWidth:92,padding:'8px 10px',borderRadius:10,border:'1px solid #4b8069',background:'#142b22',color:'#b0edbe',fontWeight:800,cursor:'pointer'}}>🔤 Wordle?{hunt?.word_ties?(' · ⚡ '+hunt.word_ties):''}</button>
       </div>
 
       {panel === 'quests' && overlay(
         <>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-            <div style={{ flex: 1 }}><div style={{ fontSize: 20, fontWeight: 900 }}>Aura Quests</div><div style={{ fontSize: 10, color: '#777', marginTop: 3 }}>Small rewards for doing things that make Aura active. Progress comes from activity you already create.</div></div>
+            <div style={{ flex: 1 }}><div style={{ fontSize: 20, fontWeight: 900 }}>Quests &amp; Events</div><div style={{ fontSize: 10, color: '#777', marginTop: 3 }}>Complete quests and join the weekly community hunt.</div></div>
             <button onClick={() => setPanel(null)} style={{ border: 0, background: 'transparent', color: '#777', fontSize: 22, cursor: 'pointer' }}>×</button>
           </div>
+          <HuntProgress hunt={hunt} onRefresh={onRefreshHunt} />
           {!questState && <div style={{ padding: 25, textAlign: 'center', color: '#666' }}>Loading quests...</div>}
           {questState && <>
             {([['Daily', questState.daily], ['Weekly', questState.weekly], ...(comeback?.eligible ? [['Comeback Quest Set · 50 Aura',comeback.quests]] : [])] as [string, Quest[]][]).map(([label, quests]) => (
