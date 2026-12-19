@@ -158,7 +158,9 @@ const Card = ({ children, style = {}, ...props }: any) => (
   <div {...props} style={{ background: S.card, border: `1px solid ${S.border}`, borderRadius: 16, ...style }}>{children}</div>
 )
 
-const ProfileStyleShowcase = ({ p, pinnedPost, badges }: { p: any; pinnedPost: any; badges: string[] }) => {
+type AllTimePostRecord = Pick<Post, 'id' | 'user_id' | 'aura'>
+
+const ProfileStyleShowcase = ({ p, pinnedPost, badges, postRecord }: { p: any; pinnedPost: any; badges: string[]; postRecord: AllTimePostRecord | null }) => {
   const accent = profileAccent(p)
   const compact = p?.profile_layout === 'compact'
   const cards = p?.profile_layout === 'cards'
@@ -168,6 +170,7 @@ const ProfileStyleShowcase = ({ p, pinnedPost, badges }: { p: any; pinnedPost: a
       <div style={{ height: banner ? 56 : 5, borderRadius: 8, marginBottom: compact ? 8 : 11, background: `linear-gradient(90deg,${accent},${profileCard2(p)})` }} />
       {p?.custom_title && <div style={{ color: accent, fontSize: compact ? 11 : 13, fontWeight: 700, marginBottom: 8 }}>{p.custom_title}</div>}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: pinnedPost ? 10 : 0 }}>
+        {postRecord && postRecord.user_id === p.id && <a href={`/?post=${postRecord.id}`} title="Highest-scoring community post of all time — view post" aria-label={`Post GOAT: ${fmtAura(postRecord.aura)} Aura. View highest-scoring community post of all time`} style={{ fontSize: 11, fontWeight: 700, padding: '4px 9px', borderRadius: cards ? 7 : 20, background: '#382a12', border: '1px solid #cba557', color: '#ffdc88', textDecoration: 'none' }}>🐐 Post GOAT · {fmtAura(postRecord.aura)} Aura</a>}
         {badges.slice(0, 3).map(b => <span key={b} style={{ fontSize: 10, padding: '4px 8px', borderRadius: cards ? 7 : 20, background: profileCard2(p), border: `1px solid ${accent}55`, color: S.text2 }}>{b}</span>)}
       </div>
       {pinnedPost && <div style={{ background: profileCard2(p), borderRadius: 10, padding: compact ? 8 : 11, border: `1px solid ${accent}33` }}>
@@ -587,6 +590,7 @@ export default function Home() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [posts, setPosts] = useState<Post[]>([])
+  const [allTimePostRecord, setAllTimePostRecord] = useState<AllTimePostRecord | null>(null)
   const [sharedPostId,setSharedPostId]=useState<number|null>(null)
   const [sharedLoaded,setSharedLoaded]=useState(false)
   const [myVotes, setMyVotes] = useState<Record<number, number>>({})
@@ -748,6 +752,7 @@ export default function Home() {
       const [
         { data: profs }, { data: ps }, { data: bucket }, { data: vs },
         { data: counts }, { data: tags }, { data: calloutRows }, { data: pvs }, { data: friendshipRows }, { data: announcementRows },
+        { data: postRecord, error: postRecordError },
       ] = await Promise.all([
         supabase.from('profiles').select('*'),
         supabase.from('posts').select('*').order('created_at', { ascending: false }),
@@ -759,6 +764,10 @@ export default function Home() {
         supabase.from('profile_votes').select('*').eq('voter_id', uid),
         supabase.from('friendships').select('*').order('created_at', { ascending: false }),
         supabase.from('announcements').select('*').order('created_at', { ascending: false }).limit(100),
+        // Query the entire community, not the capped feed. Friends-only posts stay private.
+        supabase.from('posts').select('id,user_id,aura,author:profiles!posts_user_id_fkey!inner(is_member)')
+          .eq('visibility', 'public').eq('author.is_member', true)
+          .order('aura', { ascending: false, nullsFirst: false }).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(1).maybeSingle(),
       ])
 
       if (profs) {
@@ -782,6 +791,7 @@ export default function Home() {
         }else setPosts(ps)
       }
       if(target)setSharedLoaded(true)
+      if (!postRecordError) setAllTimePostRecord(postRecord ? { id: postRecord.id, user_id: postRecord.user_id, aura: postRecord.aura } : null)
       if (bucket) setTaxBucket(Number(bucket.amount) || 0)
       if (vs) { const m: Record<number, number> = {}; vs.forEach((v: any) => m[v.post_id] = v.value); setMyVotes(m) }
       if (counts) { const m: Record<number, number> = {}; counts.forEach((x: any) => m[x.post_id] = Number(x.count)); setCommentCounts(m) }
@@ -1452,6 +1462,7 @@ export default function Home() {
               <Av p={modalProfile} size={54} />
               <ProfileStyleShowcase
                 p={modalProfile}
+                postRecord={allTimePostRecord}
                 pinnedPost={posts.find(x => x.id === modalProfile.pinned_post_id && x.user_id === modalProfile.id)}
                 badges={(modalProfile.showcased_badges && modalProfile.showcased_badges.length) ? modalProfile.showcased_badges.filter((b: string) => getBadges(modalProfile).includes(b)) : getBadges(modalProfile).slice(0, 3)}
               />
@@ -1983,6 +1994,7 @@ export default function Home() {
               </div>
               <ProfileStyleShowcase
                 p={profile}
+                postRecord={allTimePostRecord}
                 pinnedPost={posts.find(x => x.id === profile.pinned_post_id && x.user_id === profile.id)}
                 badges={(profile.showcased_badges && profile.showcased_badges.length) ? profile.showcased_badges.filter((b: string) => getBadges(profile).includes(b)) : getBadges(profile).slice(0, 3)}
               />
