@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, memo } from 'react'
 import { supabase } from '@/lib/supabase'
 import { Profile, Post, Comment, LedgerEntry, Friendship, Announcement } from '@/lib/types'
+import { AURA_RANKS, getAuraRank, normalizeShowcasedBadges } from '@/lib/auraRanks'
 import AuraSquare from './AuraSquare'
 
 const VOTE_OPTS = [-50, -25, -10, -5, -1, 1, 5, 10, 25, 50]
@@ -19,8 +20,8 @@ const auraToday = () => {
 const fmtAura = (n: number) => (n >= 0 ? "+" : "") + n.toLocaleString()
 const clownCount = (a: number) => a < -499 ? 3 : a < -99 ? 2 : a < 0 ? 1 : 0
 const clownTitle = (a: number) => a <= -500 ? 'Mega Clown' : a <= -100 ? 'Big Clown' : a < 0 ? 'Clown' : null
-const auraRankTitle = (a: number) => a >= 2000 ? 'godfather Aura' : a >= 1000 ? 'King Aura' : a >= 500 ? 'Lord Aura' : null
-const auraRankIcon = (a: number) => a >= 2000 ? '🎩' : a >= 1000 ? '👑' : a >= 500 ? '🏰' : ''
+const auraRankTitle = (a: number) => getAuraRank(a)?.label ?? null
+const auraRankIcon = (a: number) => getAuraRank(a)?.icon ?? ''
 const jesterId = (profiles: any[]) => [...profiles].sort((a, b) => a.aura - b.aura || new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || String(a.id).localeCompare(String(b.id)))[0]?.id || null
 const isJester = (p: any, profiles: any[]) => !!p && p.id === jesterId(profiles)
 const currentWeekStart = () => {
@@ -1261,7 +1262,7 @@ export default function Home() {
 
   const toggleBadgeShowcase = async (badge: string) => {
     if (!profile) return
-    const current = profile.showcased_badges || []
+    const current = normalizeShowcasedBadges(profile.showcased_badges)
     let next = current.includes(badge) ? current.filter((x: string) => x !== badge) : [...current, badge]
     if (next.length > 3) next = next.slice(next.length - 3)
     await saveProfileCustomization({ showcased_badges: next }, 'Badge showcase updated')
@@ -1306,9 +1307,8 @@ export default function Home() {
 
   const getBadges = (p: any) => {
     const b = ['🌐 Joined']
-    if (p.aura >= 2000) b.push('🎩 godfather Aura')
-    else if (p.aura >= 1000) b.push('👑 King Aura')
-    else if (p.aura >= 500) b.push('🏰 Lord Aura')
+    const rank = getAuraRank(p.aura)
+    if (rank) b.push(`${rank.icon} ${rank.label}`)
     if (isJester(p, profiles)) b.push('🃏 Jester')
     if (p.streak >= 7) b.push('🔥 Streaker')
     if (p.streak >= 30) b.push('💀 Obsessed')
@@ -1464,7 +1464,7 @@ export default function Home() {
                 p={modalProfile}
                 postRecord={allTimePostRecord}
                 pinnedPost={posts.find(x => x.id === modalProfile.pinned_post_id && x.user_id === modalProfile.id)}
-                badges={(modalProfile.showcased_badges && modalProfile.showcased_badges.length) ? modalProfile.showcased_badges.filter((b: string) => getBadges(modalProfile).includes(b)) : getBadges(modalProfile).slice(0, 3)}
+                badges={modalProfile.showcased_badges?.length ? normalizeShowcasedBadges(modalProfile.showcased_badges).filter(b => getBadges(modalProfile).includes(b)) : getBadges(modalProfile).slice(0, 3)}
               />
               <div style={{ marginTop: 10, marginBottom: 2, fontWeight: 700, fontSize: 20, color: usernameColor(modalProfile) }}>
                 {modalProfile.username} {isFounder(modalProfile) && '🐐'} {isJester(modalProfile, profiles) && '🃏'} {clownCount(modalProfile.aura) > 0 && '🤡'.repeat(clownCount(modalProfile.aura))}
@@ -1968,7 +1968,7 @@ export default function Home() {
             { title: '💬 Comments', body: 'Tap the comment button on any post to see and leave comments.' },
             { title: '📒 Ledger', body: 'Go to your Profile and tap Ledger to see every aura transaction — what you gained, lost, and when.' },
             { title: '⭐ All-time aura', body: 'Your highest aura ever. Shows on your profile and leaderboard. Even if you lose aura, your all-time record stays.' },
-            { title: '👑 Aura titles', body: 'Reach 500 current aura to become Lord Aura, 1,000 to become King Aura, and 2,000 to become godfather Aura. The member with the lowest current aura is the Jester 🃏. Jester status can stack with clown mode.' },
+            { title: '👑 Aura titles', body: `Ranks are based on current aura: ${[...AURA_RANKS].reverse().map(rank => `${rank.minimum.toLocaleString('en-US')} — ${rank.icon} ${rank.label}`).join('; ')}. The member with the lowest current aura is the Jester 🃏. Jester status can stack with clown mode.` },
           ].map(item => (
             <Card key={item.title} style={{ padding: 18, marginBottom: 10 }}>
               <div style={{ fontWeight: 600, fontSize: 15, color: S.text, marginBottom: 8 }}>{item.title}</div>
@@ -1996,7 +1996,7 @@ export default function Home() {
                 p={profile}
                 postRecord={allTimePostRecord}
                 pinnedPost={posts.find(x => x.id === profile.pinned_post_id && x.user_id === profile.id)}
-                badges={(profile.showcased_badges && profile.showcased_badges.length) ? profile.showcased_badges.filter((b: string) => getBadges(profile).includes(b)) : getBadges(profile).slice(0, 3)}
+                badges={profile.showcased_badges?.length ? normalizeShowcasedBadges(profile.showcased_badges).filter(b => getBadges(profile).includes(b)) : getBadges(profile).slice(0, 3)}
               />
               <div style={{ fontWeight: 700, fontSize: 20, color: usernameColor(profile), marginBottom: 4 }}>
                 {profile.username} {isFounder(profile) && '🐐'} {isJester(profile, profiles) && '🃏'} {clownCount(profile.aura) > 0 && '🤡'.repeat(clownCount(profile.aura))}
@@ -2141,7 +2141,7 @@ export default function Home() {
             <div style={{ fontSize: 11, color: S.text3, marginBottom: 7 }}>Badge showcase — choose up to 3</div>
             <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginBottom: 15 }}>
               {getBadges(profile).map(b => {
-                const active = (profile.showcased_badges || []).includes(b)
+                const active = normalizeShowcasedBadges(profile.showcased_badges).includes(b)
                 return <button key={b} onClick={() => toggleBadgeShowcase(b)} style={{ padding: '6px 10px', borderRadius: 20, border: `1px solid ${active ? profileAccent(profile) : S.border2}`, background: active ? profileCard2(profile) : 'transparent', color: active ? profileAccent(profile) : S.text2, cursor: 'pointer' }}>{b}</button>
               })}
             </div>

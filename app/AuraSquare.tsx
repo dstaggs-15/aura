@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { supabase } from '@/lib/supabase'
+import { getAuraRank } from '@/lib/auraRanks'
 import type { Friendship, Profile } from '@/lib/types'
 import AuraTownFeatures, { type TownPanel } from './AuraTownFeatures'
 import AuraTrophyCase from './AuraTrophyCase'
@@ -175,15 +176,13 @@ const spreadPosition = (id: string, index: number, total: number): Point => {
 const pointDistance = (a: Point, b: Point) => Math.hypot(a.x - b.x, (a.y - b.y) * 1.3)
 const hasRoom = (candidate: Point, positions: Record<string, Point>, id: string, minDistance = 10.5) =>
   Object.entries(positions).every(([otherId, point]) => otherId === id || pointDistance(candidate, point) >= minDistance)
-const tier = (aura: number) => aura >= 2000
-  ? { icon: '🎩', label: 'godfather Aura', scale: 1.15, glow: '#d4af37', clown: false }
-  : aura >= 1000
-    ? { icon: '👑', label: 'King Aura', scale: 1.1, glow: '#eab308', clown: false }
-    : aura >= 500
-      ? { icon: '🏰', label: 'Lord Aura', scale: 1.06, glow: '#8b5cf6', clown: false }
-      : aura < 0
-        ? { icon: '', label: 'Clown', scale: .96, glow: '#ef4444', clown: true }
-        : { icon: '', label: 'Citizen', scale: 1, glow: '#666', clown: false }
+const tier = (aura: number) => {
+  const rank = getAuraRank(aura)
+  if (rank) return { ...rank, clown: false }
+  return aura < 0
+    ? { icon: '', label: 'Clown', scale: .96, glow: '#ef4444', clown: true }
+    : { icon: '', label: 'Citizen', scale: 1, glow: '#666', clown: false }
+}
 
 const streakBadge = (days: number) => days >= 30 ? '💎' : days >= 14 ? '💫' : days >= 7 ? '🔥' : days >= 3 ? '🤝' : days > 0 ? '•' : ''
 const nameplateStyle = (cosmetics?: Record<string, string | null>) => cosmetics?.nameplate === 'nameplate_legend'
