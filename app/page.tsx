@@ -65,7 +65,7 @@ const APP_UPDATES = [
       ['📊', 'Wordle? leaderboard', 'See daily results, lifetime standings and championship trophies in the Trophy Case.'],
       ['🐾', 'Aura Pets', 'Open Customize → Pets to adopt and name a dog, cat, fox, rabbit, frog or duck. Your pet follows your stickman around the Square.'],
       ['⭐', 'Quests & Events', 'Open the combined Quests & Events menu to claim your daily and weekly quests and track your own and the community’s progress in the weekly scavenger hunt.'],
-      ['↗', 'Share posts', 'Use Share on a post to copy or send a direct link. Only signed-in Aura members with permission can view the post. Text messages show a generic Aura preview to protect privacy.'],
+      ['↗', 'Share posts', 'Share community posts in texts with a preview that anyone with the link can open. Friends-only posts remain private.'],
       ['🏙️', 'A bigger Square', 'The plaza is taller, giving citizens and their pets more room to move around.'],
       ['✓', 'Easier posting', 'Vote on the two most recent eligible posts by other people before you post, instead of three. Votes you already cast count.'],
     ],
@@ -260,8 +260,8 @@ const renderText = (text: string, color = '#ccc', onHashtag?: (tag: string) => v
   )
 }
 
-// A share is a private deep link; never embed post text or pictures in
-// Messages, URL parameters, or unauthenticated link-preview metadata.
+// Private deep links remain available for friends-only posts. Community posts
+// use an opaque share token for external previews.
 const requestedPostId = (): number | null => {
   if (typeof window === 'undefined') return null
   const value = new URLSearchParams(window.location.search).get('post')
@@ -269,18 +269,50 @@ const requestedPostId = (): number | null => {
   return Number.isSafeInteger(id)&&id>0?id:null
 }
 const authPostPath = () => { const id=requestedPostId(); return id?'/auth?post='+id:'/auth' }
-function PostShare({id}:{id:number}){
+function PostShare({id,visibility}:{id:number;visibility:'public'|'friends'}){
+  const [open,setOpen]=useState(false)
+  const [url,setUrl]=useState('')
+  const [busy,setBusy]=useState(false)
   const [copied,setCopied]=useState(false)
+  const [error,setError]=useState('')
+  const privatePost=visibility!=='public'
+  const prepare=async()=>{
+    if(busy)return
+    setOpen(true);setCopied(false);setError('');setUrl('')
+    if(privatePost){setUrl(new URL('/?post='+id,window.location.origin).href);return}
+    setBusy(true)
+    const {data,error}=await supabase.rpc('create_public_post_share',{p_post_id:id})
+    setBusy(false)
+    if(error||typeof data!=='string'){setError(error?.message||'Could not create a share link. Try again.');return}
+    setUrl(new URL('/share/'+data,window.location.origin).href)
+  }
+  const copy=async()=>{
+    if(!url)return
+    try{await navigator.clipboard.writeText(url);setCopied(true)}
+    catch{window.prompt('Copy this Aura post link:',url)}
+  }
   const share=async()=>{
-    const url=new URL('/?post='+id,window.location.origin).href
+    if(!url)return
     if(navigator.share){
-      try{await navigator.share({title:'Aura post',url});return}
+      try{await navigator.share({url});return}
       catch(error){if(error instanceof DOMException&&error.name==='AbortError')return}
     }
-    try{await navigator.clipboard.writeText(url);setCopied(true)}
-    catch{window.prompt('Copy this private Aura post link:',url)}
+    await copy()
   }
-  return <button type="button" onClick={()=>void share()} aria-label="Share post" style={{padding:'9px 12px',background:'transparent',border:'none',color:copied?'#8ddeb0':S.text2,fontSize:12,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>{copied?'✓ Copied':'↗ Share'}</button>
+  const buttonStyle={padding:'12px 14px',borderRadius:10,fontWeight:700,cursor:'pointer',fontSize:14}
+  return <>
+    <button type="button" onClick={()=>void prepare()} aria-label="Share post" style={{padding:'9px 12px',background:'transparent',border:'none',color:S.text2,fontSize:12,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>↗ Share</button>
+    {open&&<div role="dialog" aria-modal="true" aria-label="Share Aura post" onClick={()=>setOpen(false)} style={{position:'fixed',inset:0,zIndex:650,background:'#000b',display:'grid',placeItems:'center',padding:16}}>
+      <div onClick={e=>e.stopPropagation()} style={{background:S.card,border:'1px solid '+S.border2,borderRadius:16,padding:18,width:'min(100%,400px)',boxSizing:'border-box'}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,marginBottom:10}}><strong style={{fontSize:18,color:S.text}}>Share post</strong><button aria-label="Close share" onClick={()=>setOpen(false)} style={{background:'transparent',border:0,color:S.text2,fontSize:24,cursor:'pointer'}}>×</button></div>
+        <p style={{color:S.text2,fontSize:13,lineHeight:1.5,margin:'0 0 14px'}}>{privatePost?'Friends-only post. Recipients must sign in and have permission to view it.':'Anyone with this link can view this post and its photos, even without an Aura account. The rest of Aura stays private.'}</p>
+        {busy&&<div style={{fontSize:13,color:S.text3}}>Preparing share link…</div>}
+        {error&&<div role="alert" style={{color:'#f5aaaa',fontSize:13,marginBottom:10}}>{error} <button onClick={()=>void prepare()} style={{color:S.blue,background:'transparent',border:0,cursor:'pointer'}}>Retry</button></div>}
+        {url&&<><input readOnly aria-label="Share link" value={url} onFocus={e=>e.target.select()} style={{width:'100%',boxSizing:'border-box',background:S.card2,border:'1px solid '+S.border2,borderRadius:9,color:S.text,padding:10,fontSize:13}}/>
+          <div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:12}}><button onClick={()=>void share()} style={{...buttonStyle,flex:1,background:S.blue,border:0,color:'#fff'}}>Share in Messages / apps</button><button onClick={()=>void copy()} style={{...buttonStyle,background:'transparent',border:'1px solid '+S.border2,color:copied?'#8ddeb0':S.text}}>{copied?'✓ Copied':'Copy link'}</button></div></>}
+      </div>
+    </div>}
+  </>
 }
 
 const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount, isCommentsOpen, tags, calloutTargetIds, commentVotes, postVotes, onVote, onCommentVote, onOpenProfile, onToggleComments, onComment, onEdit, onLoadVotes, onHashtag }: {
@@ -487,7 +519,7 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
         <button onClick={() => onToggleComments(post.id)} style={{ flex:1, padding: '10px 16px', background: 'transparent', border: 'none', color: S.text3, fontSize: 12, cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 6 }}>
           💬 {commentCount > 0 ? `${commentCount} comment${commentCount !== 1 ? 's' : ''}` : 'Add a comment'} {isCommentsOpen ? '▲' : '▼'}
         </button>
-        <PostShare id={post.id}/>
+        <PostShare id={post.id} visibility={post.visibility}/>
         </div>
         {isCommentsOpen && (
           <div style={{ padding: '0 16px 14px' }}>
