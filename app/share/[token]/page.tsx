@@ -18,18 +18,20 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description: 'This shared post is unavailable.',
     openGraph: { title: 'Post unavailable · Aura', description: 'This shared post is unavailable.' }
   }
-  const url = AURA_ORIGIN + '/share/' + token
+  const url = AURA_ORIGIN + '/share/' + token + '?v=2'
   const title = post.text.trim() ? '@'+post.username+': '+shareExcerpt(post.text,105) : '@'+post.username+' shared a photo on Aura'
   const description = post.text.trim() || 'View this shared Aura post.'
-  const preview = url + '/preview'
+  const preview = AURA_ORIGIN + '/share/' + token + '/preview?v=2'
+  const previewImage = post.images.length
+    ? {url:preview,width:1000,height:1000,type:'image/jpeg',alt:'Photo shared by @'+post.username}
+    : {url:preview,width:1200,height:630,type:'image/png',alt:'Aura post'}
   return {
     ...privacy, title, description,
     openGraph: {
       title, description, url, siteName:'Aura', type:'website',
-      images: post.images.length ? [{url:post.images[0],alt:'Photo shared by @'+post.username},{url:preview,width:1200,height:630,alt:'Aura post'}]
-        : [{url:preview,width:1200,height:630,alt:'Aura post'}]
+      images: [previewImage]
     },
-    twitter: { card:'summary_large_image',title,description,images:[post.images[0]||preview] }
+    twitter: { card:'summary_large_image',title,description,images:[preview] }
   }
 }
 

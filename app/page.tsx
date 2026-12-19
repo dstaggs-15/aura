@@ -284,7 +284,7 @@ function PostShare({id,visibility}:{id:number;visibility:'public'|'friends'}){
     const {data,error}=await supabase.rpc('create_public_post_share',{p_post_id:id})
     setBusy(false)
     if(error||typeof data!=='string'){setError(error?.message||'Could not create a share link. Try again.');return}
-    setUrl(new URL('/share/'+data,window.location.origin).href)
+    setUrl(new URL('/share/'+data+'?v=2',window.location.origin).href)
   }
   const copy=async()=>{
     if(!url)return
