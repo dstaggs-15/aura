@@ -319,14 +319,15 @@ function PostShare({id,visibility}:{id:number;visibility:'public'|'friends'}){
   </>
 }
 
-const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount, isCommentsOpen, tags, calloutTargetIds, commentVotes, postVotes, onVote, onCommentVote, onOpenProfile, onToggleComments, onComment, onEdit, onLoadVotes, onHashtag }: {
+const PostCard = memo(({ post, profile, profiles, friendProfiles, myVote, comments, commentCount, isCommentsOpen, tags, calloutTargetIds, commentVotes, postVotes, onVote, onCommentVote, onOpenProfile, onToggleComments, onComment, onEdit, onLoadVotes, onHashtag }: {
   post: any; profile: any; profiles: any[]; myVote: number | undefined;
+  friendProfiles: Profile[];
   comments: any[]; commentCount: number; isCommentsOpen: boolean; tags: string[]; calloutTargetIds: string[]; commentVotes: Record<number, number>; postVotes: any[];
   onVote: (postId: number, val: number) => void; onCommentVote: (commentId: number, val: number) => void;
   onOpenProfile: (p: any) => void;
   onToggleComments: (postId: number) => void;
   onComment: (postId: number, text: string, parentCommentId?: number | null) => Promise<boolean>;
-  onEdit: (postId: number, text: string) => Promise<boolean>;
+  onEdit: (postId: number, text: string, calloutTargets: string[] | null) => Promise<boolean>;
   onLoadVotes: (postId: number) => Promise<void>;
   onHashtag: (tag: string) => void;
 }) => {
@@ -345,7 +346,30 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
   const [votesLoading, setVotesLoading] = useState(false)
   const [customVote, setCustomVote] = useState('')
   const [editingPost, setEditingPost] = useState(false)
+  const [editCalloutTargets, setEditCalloutTargets] = useState<string[]>([])
+  const [originalCalloutTargets, setOriginalCalloutTargets] = useState<string[]>([])
+  const [loadingEdit, setLoadingEdit] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
   const editTextRef = useRef<HTMLTextAreaElement>(null)
+  const editLocked = Boolean(post.has_votes) || Number(post.aura || 0) !== 0 || postVotes.length > 0
+  const editOptions = (post.visibility === 'friends' ? friendProfiles : profiles).filter(p => p.id !== profile?.id)
+  const startEdit = async () => {
+    setEditError('')
+    setLoadingEdit(true)
+    try {
+      // Load the exact roster, even when the feed's target query was capped.
+      let targets: string[] = []
+      if (post.callout_sentiment) {
+        const { data, error } = await supabase.from('post_callout_targets').select('user_id').eq('post_id', post.id)
+        if (error) { setEditError('Could not load callout targets. Try again.'); return }
+        targets = data?.length ? data.map(row => row.user_id) : post.callout_target_id ? [post.callout_target_id] : []
+      }
+      setOriginalCalloutTargets(targets)
+      setEditCalloutTargets(targets)
+      setEditingPost(true)
+    } finally { setLoadingEdit(false) }
+  }
   const [replyingTo, setReplyingTo] = useState<number | null>(null)
   const [activePhoto, setActivePhoto] = useState(0)
   const [showLegacyPhotos, setShowLegacyPhotos] = useState(false)
@@ -375,14 +399,35 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
           {editingPost ? (
             <div>
               <textarea ref={editTextRef} defaultValue={post.text} rows={3} maxLength={2000}
+                disabled={editLocked || savingEdit}
                 style={{ width: '100%', border: `1px solid ${S.border2}`, borderRadius: 10, padding: '9px 11px', fontSize: 16, background: S.card2, color: S.text, lineHeight: 1.5, resize: 'vertical', fontFamily: 'inherit', outline: 'none' }} />
+              {post.callout_sentiment && <div style={{ marginTop: 8, border: `1px solid ${S.border2}`, borderRadius: 10, padding: 9 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 5 }}>🎯 Edit {post.callout_sentiment} callout targets</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 7 }}>
+                  {editCalloutTargets.map(id => <button key={id} type="button" disabled={editLocked || savingEdit} onClick={() => setEditCalloutTargets(ids => ids.filter(x => x !== id))} style={{ padding: '5px 8px', borderRadius: 20, border: `1px solid ${S.fire}`, background: '#2a1b12', color: S.fire, fontSize: 11, cursor: 'pointer' }}>{profiles.find(p => p.id === id)?.username ? `@${profiles.find(p => p.id === id)?.username}` : 'Unavailable member'} ✕</button>)}
+                  {editCalloutTargets.length === 0 && <span style={{ color: S.text3, fontSize: 11 }}>Select at least one person.</span>}
+                </div>
+                <div style={{ maxHeight: 180, overflowY: 'auto' }}>
+                  {editOptions.map(p => <label key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '7px 4px', borderBottom: `1px solid ${S.border}`, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={editCalloutTargets.includes(p.id)} disabled={editLocked || savingEdit} onChange={e => { const checked = e.target.checked; setEditCalloutTargets(ids => checked ? [...new Set([...ids, p.id])] : ids.filter(id => id !== p.id)) }} />
+                    <Av p={p} size={24} /><span style={{ color: usernameColor(p) }}>@{p.username}</span>
+                  </label>)}
+                </div>
+              </div>}
+              <div style={{ marginTop: 6, fontSize: 11, color: editLocked ? '#ffb4b4' : S.text3 }}>{editLocked ? 'This post has received a vote and is now locked.' : 'You can edit once, before the first vote.'}</div>
               <div style={{ display: 'flex', gap: 7, marginTop: 7 }}>
-                <button onClick={async () => { const text = editTextRef.current?.value || ''; if (await onEdit(post.id, text)) setEditingPost(false) }} style={{ padding: '5px 11px', borderRadius: 7, border: 'none', background: S.blue, color: '#fff', fontSize: 11, cursor: 'pointer' }}>Save edit</button>
-                <button onClick={() => setEditingPost(false)} style={{ padding: '5px 11px', borderRadius: 7, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 11, cursor: 'pointer' }}>Cancel</button>
+                <button disabled={editLocked || savingEdit || !!post.callout_sentiment && editCalloutTargets.length === 0} onClick={async () => {
+                  const text = editTextRef.current?.value || ''
+                  const changed = originalCalloutTargets.length !== editCalloutTargets.length || originalCalloutTargets.some(id => !editCalloutTargets.includes(id))
+                  setSavingEdit(true)
+                  try { if (await onEdit(post.id, text, post.callout_sentiment && changed ? editCalloutTargets : null)) setEditingPost(false) }
+                  finally { setSavingEdit(false) }
+                }} style={{ padding: '5px 11px', borderRadius: 7, border: 'none', background: S.blue, color: '#fff', fontSize: 11, cursor: 'pointer', opacity: editLocked || savingEdit || !!post.callout_sentiment && editCalloutTargets.length === 0 ? .5 : 1 }}>{savingEdit ? 'Saving…' : 'Save edit'}</button>
+                <button disabled={savingEdit} onClick={() => setEditingPost(false)} style={{ padding: '5px 11px', borderRadius: 7, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 11, cursor: 'pointer' }}>Cancel</button>
               </div>
             </div>
           ) : renderText(post.text, '#ccc', onHashtag)}
-          {calloutTargets.length > 0 && (
+          {!editingPost && calloutTargets.length > 0 && (
             <div style={{ marginTop: 9, padding: '7px 10px', borderRadius: 9, background: post.callout_sentiment === 'good' ? '#12351d' : S.redDim, border: `1px solid ${post.callout_sentiment === 'good' ? '#205f34' : S.red}`, fontSize: 11, fontWeight: 700, color: post.callout_sentiment === 'good' ? '#98e8ae' : '#ffb4b4' }}>
               {post.callout_sentiment === 'good' ? '🙂 GOOD CALLOUT' : '😡 BAD CALLOUT'} → {calloutTargets.map((u: any) => `@${u.username}`).join(', ')} split all Aura from this post
               {Number(post.callout_penalty || 0) > 0 && <span> · poster penalty {fmtAura(-Number(post.callout_penalty))}</span>}
@@ -485,7 +530,9 @@ const PostCard = memo(({ post, profile, profiles, myVote, comments, commentCount
         {isOwn
           ? <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
               <span style={{ fontSize: 11, color: S.text3 }}>your post</span>
-              {Number(post.edit_count || 0) === 0 && !editingPost && <button onClick={() => setEditingPost(true)} style={{ padding: '4px 8px', borderRadius: 7, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 10, cursor: 'pointer' }}>✏️ Edit once</button>}
+              {Number(post.edit_count || 0) === 0 && !editingPost && !editLocked && <button disabled={loadingEdit} onClick={() => void startEdit()} style={{ padding: '4px 8px', borderRadius: 7, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, fontSize: 10, cursor: 'pointer' }}>{loadingEdit ? 'Loading…' : '✏️ Edit once'}</button>}
+              {editError && !editingPost && !editLocked && <span style={{ fontSize: 10, color: '#ffb4b4' }}>{editError}</span>}
+              {Number(post.edit_count || 0) === 0 && !editingPost && editLocked && <span style={{ fontSize: 10, color: S.text3 }} title="Posts cannot be edited after receiving a vote">🔒 Voted · edit locked</span>}
               {Number(post.edit_count || 0) > 0 && <span style={{ fontSize: 10, color: S.text3 }}>edited</span>}
             </div>
           : <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
@@ -1060,16 +1107,15 @@ export default function Home() {
       imageUrls.push(urlData.publicUrl)
     }
 
-    const { data, error: postError } = await supabase.from('posts').insert({
-      user_id: profile.id,
-      text: draftRef.current.trim(),
-      aura: 0,
-      image_url: imageUrls[0] || null,
-      image_urls: imageUrls,
-      callout_target_id: calloutMode ? selectedCalloutTargets[0] : null,
-      callout_sentiment: calloutMode ? calloutSentiment : null,
-      visibility: postVisibility,
-    }).select('*').single()
+    const { data: createdPost, error: postError } = await supabase.rpc('create_my_post_with_targets', {
+      p_text: draftRef.current.trim(),
+      p_image_urls: imageUrls,
+      p_visibility: postVisibility,
+      p_callout_sentiment: calloutMode ? calloutSentiment : null,
+      p_callout_target_ids: calloutMode ? selectedCalloutTargets : [],
+      p_tag_ids: selectedTags,
+    }).single()
+    const data = createdPost as Post | null
 
     if (postError) {
       if (uploadedPaths.length) await supabase.storage.from('posts').remove(uploadedPaths)
@@ -1081,14 +1127,12 @@ export default function Home() {
 
     if (data) {
       if (selectedTags.length > 0) {
-        await supabase.from('post_tags').insert(selectedTags.map(uid => ({ post_id: data.id, tagged_user_id: uid })))
         setPostTags(t => ({ ...t, [data.id]: selectedTags }))
       }
       if (calloutMode && selectedCalloutTargets.length > 0) {
-        await supabase.from('post_callout_targets').insert(selectedCalloutTargets.map(uid => ({ post_id: data.id, user_id: uid })))
         setPostCalloutTargets(t => ({ ...t, [data.id]: selectedCalloutTargets }))
       }
-      setPosts(ps => [data, ...ps])
+      setPosts(ps => [data, ...ps.filter(p => p.id !== data.id)])
       draftRef.current = ''
       const ta = document.getElementById('post-textarea') as HTMLTextAreaElement
       if (ta) ta.value = ''
@@ -1109,10 +1153,10 @@ export default function Home() {
     setPosting(false)
   }
 
-  const handleEditPost = async (postId: number, text: string): Promise<boolean> => {
+  const handleEditPost = async (postId: number, text: string, calloutTargets: string[] | null): Promise<boolean> => {
     if (!profile || !text.trim()) return false
-    const { error } = await supabase.rpc('edit_my_post', { p_post_id: postId, p_text: text.trim() })
-    if (error) { notify(error.message, 'neg'); return false }
+    const { error } = await supabase.rpc('edit_my_post_with_callout', { p_post_id: postId, p_text: text.trim(), p_callout_target_ids: calloutTargets })
+    if (error) { notify(error.message, 'neg'); await loadAll(profile.id); return false }
     notify('Post edited — that was your one edit', 'pos')
     await loadAll(profile.id)
     return true
@@ -1616,7 +1660,7 @@ export default function Home() {
             <div><div style={{fontWeight:800}}>Shared Aura post</div><div style={{fontSize:11,color:S.text3}}>Members only · original visibility rules apply</div></div>
             <button onClick={returnToFeed} style={{padding:'7px 10px',border:'1px solid '+S.border2,borderRadius:8,color:S.text2,background:S.card2,cursor:'pointer'}}>Back to feed</button>
           </Card>
-          {sharedPost?<PostCard post={sharedPost} profile={profile} profiles={profiles} myVote={myVotes[sharedPost.id]}
+          {sharedPost?<PostCard post={sharedPost} profile={profile} profiles={profiles} friendProfiles={friendProfiles} myVote={myVotes[sharedPost.id]}
             comments={comments[sharedPost.id]||[]} commentCount={commentCounts[sharedPost.id]||0} isCommentsOpen={openComments[sharedPost.id]||false} tags={postTags[sharedPost.id]||[]} calloutTargetIds={postCalloutTargets[sharedPost.id]||[]} commentVotes={commentVotes} postVotes={allPostVotes.filter(v=>v.post_id===sharedPost.id)} onVote={handleVote} onCommentVote={handleCommentVote} onOpenProfile={setModalProfile} onToggleComments={handleToggleComments} onComment={handleComment} onEdit={handleEditPost} onLoadVotes={loadVotesForPost} onHashtag={tag=>{returnToFeed();setActiveHashtag(normalizeHashtag(tag));setFilter('recent')}}/>:<Card style={{padding:24,textAlign:'center',color:S.text2}}>{sharedLoaded?'This post is unavailable or not shared with you.':'Loading shared post…'}</Card>}
         </>}
         {tab === 'feed' && sharedPostId===null && <>
@@ -1675,7 +1719,7 @@ export default function Home() {
                         🎯 {selectedCalloutTargets.length ? `${selectedCalloutTargets.length} callout target${selectedCalloutTargets.length === 1 ? '' : 's'}` : 'Choose callout target'}
                       </button>
                       {showCalloutPicker && (
-                        <TagPicker profiles={otherProfiles} selected={selectedCalloutTargets}
+                        <TagPicker profiles={composerProfiles} selected={selectedCalloutTargets}
                           onToggle={id => {
                             setSelectedCalloutTargets(t => t.includes(id) ? t.filter(x => x !== id) : [...t, id])
                             setShowCalloutPicker(false)
@@ -1741,7 +1785,7 @@ export default function Home() {
           {sorted.slice(0, visibleFeedPosts).map(p => (
             <div key={p.id} style={requiredVoteSet.has(p.id)?{border:'2px solid #659aff',borderRadius:17,padding:3,marginBottom:10}:undefined}>
             {requiredVoteSet.has(p.id) && <div style={{padding:'8px 10px',fontSize:12,color:'#9fc5ff',fontWeight:800}}>Vote needed before posting</div>}
-            <PostCard post={p} profile={profile} profiles={profiles} myVote={myVotes[p.id]}
+            <PostCard post={p} profile={profile} profiles={profiles} friendProfiles={friendProfiles} myVote={myVotes[p.id]}
               comments={comments[p.id] || []} commentCount={commentCounts[p.id] || 0}
               isCommentsOpen={openComments[p.id] || false} tags={postTags[p.id] || []} calloutTargetIds={postCalloutTargets[p.id] || []} commentVotes={commentVotes} postVotes={allPostVotes.filter(v => v.post_id === p.id)}
               onVote={handleVote} onCommentVote={handleCommentVote} onOpenProfile={setModalProfile}
@@ -1955,7 +1999,7 @@ export default function Home() {
             { title: '📣 Callouts', body: 'When making a post, turn on Call out, tag one or more people, and choose 🙂 Good or 😡 Bad. The called-out people split 100% of the Aura that post gains or loses. If voters push the post opposite your callout direction, the poster gets an equal false-callout penalty. If the vote swings back, that penalty adjusts back too.' },
             { title: '👑 1,000+ Aura', body: 'Once you reach 1,000 Aura, you keep 75% of new earned Aura and the remaining 25% goes into the weekly prize pool. Negative Aura still hits at the normal full rate. Refunds and corrections stay full value. If a gain crosses 1,000, only the portion above 1,000 uses the 75/25 split.' },
             { title: '📒 Public ledgers', body: 'Aura ledgers are public to Aura members. Open anyone’s profile and tap View Ledger to see their recent Aura transactions.' },
-            { title: '✏️ Post edits', body: 'You can edit each of your posts one time. After that one edit, the post is locked.' },
+            { title: '✏️ Post edits', body: 'You can edit your text and callout targets once, before the first vote. Once anyone votes (even if the score returns to zero), the post is permanently locked against edits.' },
             { title: '📍 Tagging', body: 'When making a post, tap "Tag people" to tag someone in it. If your post gets votes, tagged people split a 50% bonus pool so tagging cannot multiply aura without limit. Tag people who are actually in the post.' },
             { title: '📊 Profile votes', body: "You can vote on someone's whole profile, not just their posts. Tap their name or avatar anywhere to pull up their profile and rate their vibe." },
             { title: '🤡 Negative aura', body: 'Drop below 0 and clown emojis start showing on your profile. Clown mode now has escalating tiers: Clown, Big Clown, and Mega Clown. Positive gains are taxed 25%, 35%, or 50% into the prize pool, while negative users get a larger daily comeback check-in.' },
@@ -2178,7 +2222,7 @@ export default function Home() {
           {posts.filter(p => p.user_id === profile.id).length === 0
             ? <p style={{ fontSize: 14, color: S.text3, textAlign: 'center', padding: '30px 0' }}>No posts yet.</p>
             : posts.filter(p => p.user_id === profile.id).map(p => (
-              <PostCard key={p.id} post={p} profile={profile} profiles={profiles} myVote={myVotes[p.id]}
+                <PostCard key={p.id} post={p} profile={profile} profiles={profiles} friendProfiles={friendProfiles} myVote={myVotes[p.id]}
                 comments={comments[p.id] || []} commentCount={commentCounts[p.id] || 0}
                 isCommentsOpen={openComments[p.id] || false} tags={postTags[p.id] || []} calloutTargetIds={postCalloutTargets[p.id] || []} commentVotes={commentVotes} postVotes={allPostVotes.filter(v => v.post_id === p.id)}
                 onVote={handleVote} onCommentVote={handleCommentVote} onOpenProfile={setModalProfile}
