@@ -98,6 +98,7 @@ function WordGame({game,busy,play}: {game:Game;busy:boolean;play:(action:string,
     </>}
   </div>
 }
+const MAX_OPEN_GAMES = 5
 const MOVES = ['rock', 'paper', 'scissors'] as const
 function MoveArt({move}: {move: string}) {
   return <svg viewBox="0 0 64 64" width="54" height="54" aria-hidden="true" strokeLinejoin="round" strokeLinecap="round">
@@ -152,6 +153,8 @@ export default function AuraTownFeatures({
   const [inventory, setInventory] = useState<Set<string>>(new Set())
   const [weeklyPool, setWeeklyPool] = useState(0)
   const [games, setGames] = useState<Game[]>([])
+  const openGameCount = games.filter(game => game.status === 'pending' || game.status === 'active').length
+  const gameSlotsFull = openGameCount >= MAX_OPEN_GAMES
   const [busy, setBusy] = useState<string | null>(null)
   const [opponentId, setOpponentId] = useState('')
   const [gameType, setGameType] = useState<GameType>('rps')
@@ -292,6 +295,7 @@ export default function AuraTownFeatures({
 
   const createGame = async () => {
     const amount = Number(wager)
+    if (gameSlotsFull) return notify('All five game slots are occupied. Finish or cancel a game first.', 'neg')
     if (!opponentId) return notify('Choose a friend to challenge', 'neg')
     if (!Number.isInteger(amount) || amount < 1 || amount > 100) return notify('Wager must be 1–100 Aura', 'neg')
     if (amount > Number(profile.aura || 0)) return notify('You do not have enough Aura for that wager', 'neg')
@@ -497,7 +501,7 @@ export default function AuraTownFeatures({
           </div>
 
           <div style={{ padding: 12, borderRadius: 13, background: '#1b1720', border: '1px solid #453454', marginBottom: 13 }}>
-            <div style={{ fontWeight: 900, fontSize: 13, marginBottom: 8 }}>Challenge a friend</div>
+            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:8}}><div style={{fontWeight:900,fontSize:13}}>Challenge a friend</div><span style={{fontSize:11,color:gameSlotsFull?'#efb1b1':'#c4a8e7',fontWeight:700}}>{openGameCount}/{MAX_OPEN_GAMES} slots used</span></div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 7 }}>
               <select value={opponentId} onChange={e => setOpponentId(e.target.value)} style={{ padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }}>
                 <option value="">Choose friend...</option>
@@ -512,9 +516,9 @@ export default function AuraTownFeatures({
             <div style={{ display: 'flex', gap: 7, marginTop: 7 }}>
               <input type="number" min="1" max="100" step="1" value={wager} onChange={e => setWager(e.target.value.replace(/[^0-9]/g,''))} placeholder="Wager" style={{ width: 105, padding: 9, borderRadius: 9, border: '1px solid #4a4051', background: '#111', color: '#eee' }} />
               
-              <button onClick={createGame} disabled={!!busy || !opponentId} style={{ marginLeft: 'auto', padding: '8px 11px', borderRadius: 9, border: 0, background: opponentId ? '#64408a' : '#302738', color: '#fff', fontWeight: 900, cursor: opponentId ? 'pointer' : 'default' }}>Challenge</button>
+              <button onClick={createGame} disabled={!!busy || !opponentId || gameSlotsFull} style={{ marginLeft: 'auto', padding: '8px 11px', borderRadius: 9, border: 0, background: opponentId && !gameSlotsFull ? '#64408a' : '#302738', color: '#fff', fontWeight: 900, cursor: opponentId && !gameSlotsFull ? 'pointer' : 'default' }}>{gameSlotsFull?'Slots full':'Challenge'}</button>
             </div>
-            <div style={{ marginTop: 6, color: '#625c67', fontSize: 9 }}>Your wager is escrowed immediately. If they decline or the challenge expires, it is automatically refunded.</div>
+            <div style={{ marginTop: 6, color: '#625c67', fontSize: 9 }}>Pending and active games count toward your five slots. Your wager is held until the game ends, is declined, or expires.</div>
           </div>
 
           <div style={{ fontSize: 11, fontWeight: 900, color: '#888', textTransform: 'uppercase', letterSpacing: .7, marginBottom: 7 }}>Your games</div>
