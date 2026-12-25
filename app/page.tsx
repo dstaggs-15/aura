@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase'
 import { Profile, Post, Comment, LedgerEntry, Friendship, Announcement } from '@/lib/types'
 import { AURA_RANKS, getAuraRank, normalizeShowcasedBadges } from '@/lib/auraRanks'
 import AuraSquare from './AuraSquare'
+import { isOptimizedPostImage, preparePostPhoto, uploadPostPhoto, withAbortDeadline, withDeadline } from '@/lib/postPhotoUpload'
 
 const VOTE_OPTS = [-50, -25, -10, -5, -1, 1, 5, 10, 25, 50]
 const AURA_TIME_ZONE = 'America/Chicago'
@@ -139,6 +140,16 @@ const imageExt = (file: File) => {
   if (file.type === 'image/png') return 'png'
   if (file.type === 'image/jpeg') return 'jpg'
   return file.name.split('.').pop()?.toLowerCase() || 'jpg'
+}
+
+const PostPhotoPreview = ({ file, index, height }: { file: File; index: number; height: number }) => {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file)
+    setUrl(objectUrl)
+    return () => URL.revokeObjectURL(objectUrl)
+  }, [file])
+  return url ? <img src={url} alt={`preview ${index + 1}`} style={{ width: '100%', height, borderRadius: 10, objectFit: 'cover', background: S.card2 }} /> : null
 }
 
 const Av = ({ p, size = 36 }: { p: any; size?: number }) => (
@@ -377,7 +388,7 @@ const PostCard = memo(({ post, profile, profiles, friendProfiles, myVote, commen
     ? post.image_urls.slice(0, 3)
     : (post.image_url ? [post.image_url] : [])
   const isLegacyHeavyPost = postImageUrls.length > 0
-    && postImageUrls.some((url: string) => !/\.webp(?:\?|$)/i.test(url))
+    && postImageUrls.some((url: string) => !isOptimizedPostImage(url))
   const shouldRenderPhotos = !isLegacyHeavyPost || showLegacyPhotos
 
   return (
@@ -657,6 +668,9 @@ export default function Home() {
   const [requiredVoteIds, setRequiredVoteIds] = useState<number[] | null>(null)
   const [checkingParticipation, setCheckingParticipation] = useState(false)
   const [posting, setPosting] = useState(false)
+  const [postStage, setPostStage] = useState('')
+  const postingRef = useRef(false)
+  const pendingPublication = useRef<{ userId: string; text: string; urls: string[]; startedAt: string; signature: string; visibility: 'public' | 'friends' } | null>(null)
   const [postImages, setPostImages] = useState<File[]>([])
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [showTagPicker, setShowTagPicker] = useState(false)
@@ -1038,7 +1052,7 @@ export default function Home() {
   }
 
   const refreshRequiredVotes = async (explain: boolean) => {
-    const { data, error } = await supabase.rpc('aura_missing_recent_votes')
+    const { data, error } = await withAbortDeadline(signal => supabase.rpc('aura_missing_recent_votes').abortSignal(signal), 10000)
     if (error) { if(explain) notify('Could not check posting eligibility. Please try again.', 'neg'); return false }
     const missing = ((data || []) as (number|string)[]).map(Number)
     if (missing.length) {
@@ -1051,7 +1065,7 @@ export default function Home() {
       }
       // Fetch the exact missing posts from the same RLS-protected source, even if
       // the local feed is stale or paginated. Never change a user's votes.
-      const {data: needed,error: neededError} = await supabase.from('posts').select('*').in('id',missing)
+      const {data: needed,error: neededError} = await withAbortDeadline(signal => supabase.from('posts').select('*').in('id',missing).abortSignal(signal), 10000)
       if (!neededError && needed) setPosts(old => [...needed, ...old.filter(p=>!needed.some(n=>n.id===p.id))])
       if (explain && (neededError || needed?.length !== missing.length)) notify('The feed has changed. Refresh the required posts and try again.', 'neg')
       return false
@@ -1072,7 +1086,8 @@ export default function Home() {
   }
 
   const handlePost = async () => {
-    if (!draftRef.current.trim() || !profile || posting) return
+    const text = draftRef.current.trim()
+    if (!text || !profile || postingRef.current) return
     if (calloutMode && selectedCalloutTargets.length < 1) {
       notify('A callout must choose at least one person', 'neg')
       return
@@ -1082,75 +1097,135 @@ export default function Home() {
       return
     }
 
+    const signature = JSON.stringify([text, postVisibility, calloutMode ? calloutSentiment : null,
+      selectedTags, selectedCalloutTargets, postImages.map(file => [file.name, file.lastModified, file.size, file.type])])
+    postingRef.current = true
     setPosting(true)
-    if (!(await checkPostingParticipation())) { setPosting(false); return }
+    setPostStage('Checking posting eligibility…')
     const imageUrls: string[] = []
-    const uploadedPaths: string[] = []
-
-    for (let index = 0; index < postImages.length; index++) {
-      const optimized = await optimizeImage(postImages[index], 1600, 0.78)
-      const ext = imageExt(optimized)
-      const path = `${profile.id}-${Date.now()}-${index}.${ext}`
-      const { error: uploadError } = await supabase.storage.from('posts').upload(path, optimized, {
-        upsert: true,
-        cacheControl: '31536000',
-        contentType: optimized.type || undefined,
-      })
-      if (uploadError) {
-        if (uploadedPaths.length) await supabase.storage.from('posts').remove(uploadedPaths)
-        notify(`Photo upload failed: ${uploadError.message}`, 'neg')
-        setPosting(false)
-        return
-      }
-      uploadedPaths.push(path)
-      const { data: urlData } = supabase.storage.from('posts').getPublicUrl(path)
-      imageUrls.push(urlData.publicUrl)
+    const attemptedPaths: string[] = []
+    const cleanup = () => {
+      // Cleanup is best-effort and cannot hold the Post button hostage.
+      if (attemptedPaths.length) void supabase.storage.from('posts').remove(attemptedPaths.slice()).then(({ error }) => {
+        if (error) console.warn('Unused photo cleanup failed:', error.message)
+      }).catch(() => {})
     }
-
-    const { data: createdPost, error: postError } = await supabase.rpc('create_my_post_with_targets', {
-      p_text: draftRef.current.trim(),
-      p_image_urls: imageUrls,
-      p_visibility: postVisibility,
-      p_callout_sentiment: calloutMode ? calloutSentiment : null,
-      p_callout_target_ids: calloutMode ? selectedCalloutTargets : [],
-      p_tag_ids: selectedTags,
-    }).single()
-    const data = createdPost as Post | null
-
-    if (postError) {
-      if (uploadedPaths.length) await supabase.storage.from('posts').remove(uploadedPaths)
-      if (postError.message.startsWith('Vote on ')) await refreshRequiredVotes(true)
-      else notify(`Could not post: ${postError.message}`, 'neg')
-      setPosting(false)
-      return
-    }
-
-    if (data) {
-      if (selectedTags.length > 0) {
-        setPostTags(t => ({ ...t, [data.id]: selectedTags }))
-      }
-      if (calloutMode && selectedCalloutTargets.length > 0) {
-        setPostCalloutTargets(t => ({ ...t, [data.id]: selectedCalloutTargets }))
-      }
+    const finish = (data: Post) => {
+      if (selectedTags.length > 0) setPostTags(t => ({ ...t, [data.id]: selectedTags }))
+      if (calloutMode && selectedCalloutTargets.length > 0) setPostCalloutTargets(t => ({ ...t, [data.id]: selectedCalloutTargets }))
       setPosts(ps => [data, ...ps.filter(p => p.id !== data.id)])
       draftRef.current = ''
-      const ta = document.getElementById('post-textarea') as HTMLTextAreaElement
+      const ta = document.getElementById('post-textarea') as HTMLTextAreaElement | null
       if (ta) ta.value = ''
       setPostImages([])
       setSelectedTags([])
       setSelectedCalloutTargets([])
+      setShowTagPicker(false)
       setShowCalloutPicker(false)
       setCalloutMode(false)
       setCalloutSentiment('good')
       setPostVisibility('public')
       setComposing(false)
-      notify(postVisibility === 'friends' ? 'Posted to friends 🔒' : 'Posted 🔥')
-      if (postVisibility === 'public') {
-        const { error: pushError } = await supabase.functions.invoke('send-new-post-push', { body: { post_id: data.id } })
-        if (pushError) console.warn('Push fanout failed:', pushError.message)
-      }
+      notify(data.visibility === 'friends' ? 'Posted to friends 🔒' : 'Posted 🔥')
+      // Notification delivery must not delay successful publication.
+      if (data.visibility === 'public') void supabase.functions.invoke('send-new-post-push', { body: { post_id: data.id } }).then(({ error }) => {
+        if (error) console.warn('Push fanout failed:', error.message)
+      }).catch(() => {})
     }
-    setPosting(false)
+    const findPublished = async (pending: NonNullable<typeof pendingPublication.current>) => {
+      let query = supabase.from('posts').select('*').eq('user_id', pending.userId)
+      if (pending.urls.length) query = query.eq('image_url', pending.urls[0])
+      else query = query.eq('text', pending.text).eq('visibility', pending.visibility).gte('created_at', pending.startedAt)
+      return await withAbortDeadline(signal => query.order('id', { ascending: false }).limit(1).abortSignal(signal).maybeSingle(), 10000)
+    }
+
+    let publicationStarted = false
+    try {
+      // A lost response may mean the database committed successfully. Check the
+      // previous attempt before allowing a fresh upload/insert.
+      const previous = pendingPublication.current
+      if (previous?.userId === profile.id) {
+        setPostStage('Checking previous post…')
+        const { data, error } = await findPublished(previous)
+        if (error) throw new Error('Could not check your previous post. Please try again when connected.')
+        pendingPublication.current = null
+        if (data) {
+          setPosts(ps => [data as Post, ...ps.filter(p => p.id !== data.id)])
+          if (signature === previous.signature) { finish(data as Post); return }
+          notify('Your previous post was published. Tap Post again to send this new draft.', 'pos')
+          return
+        }
+      }
+      if (!(await checkPostingParticipation())) return
+
+      if (postImages.length) {
+        setPostStage('Preparing photos…')
+        const { data: { session }, error } = await withDeadline(supabase.auth.getSession(), 10000, 'Could not connect to your session. Please try again.')
+        if (error || !session || session.user.id !== profile.id) throw new Error('Please sign in again before posting.')
+        const submissionId = crypto.randomUUID()
+        for (let index = 0; index < postImages.length; index++) {
+          setPostStage(`Preparing photo ${index + 1}/${postImages.length}…`)
+          const optimized = await preparePostPhoto(postImages[index])
+          const ext = imageExt(optimized)
+          const path = `${profile.id}-${submissionId}-${index}-optimized.${ext}`
+          attemptedPaths.push(path)
+          setPostStage(`Uploading photo ${index + 1}/${postImages.length}…`)
+          await uploadPostPhoto({
+            baseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            apiKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+            accessToken: session.access_token,
+            path,
+            file: optimized,
+            onRetry: () => setPostStage(`Retrying photo ${index + 1}/${postImages.length}…`),
+          })
+          const { data: urlData } = supabase.storage.from('posts').getPublicUrl(path)
+          imageUrls.push(urlData.publicUrl)
+        }
+      }
+
+      setPostStage('Publishing post…')
+      const pending = { userId: profile.id, text, urls: imageUrls.slice(), startedAt: new Date().toISOString(), signature, visibility: postVisibility }
+      pendingPublication.current = pending
+      publicationStarted = true
+      const { data: createdPost, error: postError, status } = await withAbortDeadline(signal => supabase.rpc('create_my_post_with_targets', {
+        p_text: text,
+        p_image_urls: imageUrls,
+        p_visibility: postVisibility,
+        p_callout_sentiment: calloutMode ? calloutSentiment : null,
+        p_callout_target_ids: calloutMode ? selectedCalloutTargets : [],
+        p_tag_ids: selectedTags,
+      }).abortSignal(signal).single(), 15000)
+
+      if (postError) {
+        // Only delete uploaded media for a definite server rejection, not a
+        // lost network response: the post may already exist in the database.
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          pendingPublication.current = null
+          cleanup()
+          if (postError.message.startsWith('Vote on ')) await refreshRequiredVotes(true)
+          else notify(`Could not post: ${postError.message}`, 'neg')
+          return
+        }
+        setPostStage('Confirming post…')
+        const { data } = await findPublished(pending)
+        if (data) {
+          pendingPublication.current = null
+          finish(data as Post)
+          return
+        }
+        throw new Error('Could not confirm the post. Your draft is saved; check your connection and tap Post to check again.')
+      }
+      if (!createdPost) throw new Error('Could not confirm the post. Your draft is saved; tap Post to check again.')
+      pendingPublication.current = null
+      finish(createdPost as Post)
+    } catch (err) {
+      if (!publicationStarted) cleanup()
+      notify(err instanceof Error ? err.message : 'Could not post. Your draft is saved; please try again.', 'neg')
+    } finally {
+      postingRef.current = false
+      setPosting(false)
+      setPostStage('')
+    }
   }
 
   const handleEditPost = async (postId: number, text: string, calloutTargets: string[] | null): Promise<boolean> => {
@@ -1605,7 +1680,7 @@ export default function Home() {
                 <div key={p.id} style={{ background: S.card2, borderRadius: 10, padding: '10px 13px', marginBottom: 8 }}>
                   <p style={{ fontSize: 13, color: '#ccc', marginBottom: 6, lineHeight: 1.5 }}>{p.text}</p>
                   {p.image_url && (
-                    /\.webp(?:\?|$)/i.test(p.image_url)
+                    isOptimizedPostImage(p.image_url)
                       ? <img src={p.image_url} alt="post" loading="lazy" decoding="async" style={{ width: '100%', borderRadius: 8, marginBottom: 6, maxHeight: 200, objectFit: 'contain', background: S.card }} />
                       : <div style={{ width: '100%', borderRadius: 8, marginBottom: 6, padding: '18px 10px', background: S.card, color: S.text3, textAlign: 'center', fontSize: 11 }}>📷 Older full-size photo</div>
                   )}
@@ -1666,9 +1741,10 @@ export default function Home() {
         {tab === 'feed' && sharedPostId===null && <>
           {composing ? (
             <Card style={{ padding: 16, marginBottom: 10 }}>
+              <div inert={posting}>
               <div style={{ display: 'flex', gap: 11, marginBottom: 12 }}>
                 <Av p={profile} size={36} />
-                <textarea id="post-textarea" defaultValue="" onChange={e => { draftRef.current = e.target.value }} placeholder="what happened?" rows={3} dir="ltr" autoComplete="off"
+                <textarea id="post-textarea" defaultValue={draftRef.current} onChange={e => { draftRef.current = e.target.value }} placeholder="what happened?" rows={3} dir="ltr" autoComplete="off"
                   style={{ flex: 1, border: 'none', background: 'transparent', color: S.text, fontSize: 16, lineHeight: 1.6, resize: 'none', fontFamily: 'inherit', outline: 'none', direction: 'ltr', unicodeBidi: 'plaintext', textAlign: 'left' } as any} />
               </div>
               <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap', marginBottom: 11, padding: '8px 10px', borderRadius: 10, background: S.card2 }}>
@@ -1684,7 +1760,7 @@ export default function Home() {
                 <div style={{ display: 'grid', gridTemplateColumns: postImages.length === 1 ? '1fr' : 'repeat(3, minmax(0, 1fr))', gap: 6, marginBottom: 10 }}>
                   {postImages.map((file, index) => (
                     <div key={file.name + file.lastModified + index} style={{ position: 'relative' }}>
-                      <img src={URL.createObjectURL(file)} alt={`preview ${index + 1}`} style={{ width: '100%', height: postImages.length === 1 ? 200 : 110, borderRadius: 10, objectFit: 'cover', background: S.card2 }} />
+                      <PostPhotoPreview file={file} index={index} height={postImages.length === 1 ? 200 : 110} />
                       <button onClick={() => setPostImages(images => images.filter((_, i) => i !== index))} style={{ position: 'absolute', top: 6, right: 6, background: 'rgba(0,0,0,.7)', border: 'none', color: '#fff', borderRadius: '50%', width: 24, height: 24, cursor: 'pointer', fontSize: 12 }}>✕</button>
                     </div>
                   ))}
@@ -1749,7 +1825,7 @@ export default function Home() {
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button onClick={() => { setComposing(false); draftRef.current = ''; setPostImages([]); setSelectedTags([]); setSelectedCalloutTargets([]); setShowCalloutPicker(false); setCalloutMode(false); setCalloutSentiment('good') }} style={{ padding: '7px 16px', borderRadius: 10, fontSize: 13, border: `1px solid ${S.border2}`, background: 'transparent', color: S.text2, cursor: 'pointer' }}>Cancel</button>
                     <button onClick={handlePost} disabled={posting} style={{ padding: '7px 18px', borderRadius: 10, fontSize: 13, fontWeight: 600, border: 'none', background: posting ? S.border : S.blue, color: posting ? S.text3 : '#fff', cursor: posting ? 'default' : 'pointer' }}>
-                      {posting ? '...' : 'Post'}
+                      {posting ? 'Posting…' : 'Post'}
                     </button>
                   </div>
                 </div>
@@ -1758,6 +1834,8 @@ export default function Home() {
                     onToggle={id => setSelectedTags(t => t.includes(id) ? t.filter(x => x !== id) : [...t, id])} />
                 )}
               </div>
+              </div>
+              {posting && <div role="status" aria-live="polite" style={{ marginTop: 10, color: S.blue, fontSize: 13 }}>{postStage}</div>}
             </Card>
           ) : (
             <button onClick={openComposer} disabled={checkingParticipation} style={{ width: '100%', background: S.card, border: `1px solid ${S.border}`, borderRadius: 16, padding: '13px 16px', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 11, cursor: 'pointer' }}>
