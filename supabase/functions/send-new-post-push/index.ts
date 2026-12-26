@@ -24,6 +24,48 @@ Deno.serve(async req => {
     })
     const admin = createClient(supabaseUrl, serviceKey)
 
+    // Fixed, single-use Wisps launch announcement. The scheduler token is
+    // short-lived, single-use and verified by a service-role-only RPC.
+    const wispJobToken = req.headers.get('x-wisps-job-token')
+    if (wispJobToken) {
+      const { data: valid } = await admin.rpc('wisp_verify_job', { p_token: wispJobToken, p_purpose: 'launch' })
+      if (!valid) return new Response('Unauthorized', { status: 401, headers: cors })
+      const body = await req.json()
+      if (body.action !== 'wisps-launch') return new Response('Forbidden', { status: 403, headers: cors })
+      const { data: members, error: membersError } = await admin.from('profiles').select('id').eq('is_member', true)
+      if (membersError) throw membersError
+      const memberIds = (members || []).map(p => p.id)
+      const { data: subscriptions, error: subscriptionsError } = memberIds.length
+        ? await admin.from('push_subscriptions').select('id,endpoint,p256dh,auth').in('user_id', memberIds)
+        : { data: [], error: null }
+      if (subscriptionsError) throw subscriptionsError
+      const { data: claimed, error: claimError } = await admin.rpc('wisp_claim_launch')
+      if (claimError) throw claimError
+      if (!claimed) return Response.json({ ok: true, duplicate: true }, { headers: cors })
+      webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC, VAPID_PRIVATE)
+      let sent = 0
+      await Promise.all((subscriptions || []).map(async sub => {
+        try {
+          await webpush.sendNotification(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+            JSON.stringify({
+              title: '✦ Wisps have arrived',
+              body: 'Try out Wisps, the new tab beside Feed. Share six seconds of your day before it vanishes!',
+              url: '/?tab=wisps',
+              tag: 'aura-wisps-launch',
+            }), { TTL: 86400, urgency: 'high' }
+          )
+          sent++
+        } catch (err) {
+          const status = Number((err as any)?.statusCode || 0)
+          if (status === 404 || status === 410) await admin.from('push_subscriptions').delete().eq('id', sub.id)
+        }
+      }))
+      const { error: finishError } = await admin.rpc('wisp_finish_launch', { p_count: sent })
+      if (finishError) console.warn('Wisps launch record:', finishError.message)
+      return Response.json({ ok: true, sent, subscriptions: subscriptions?.length || 0 }, { headers: cors })
+    }
+
     const { data: { user }, error: userError } = await caller.auth.getUser()
     if (userError || !user) return new Response('Unauthorized', { status: 401, headers: cors })
 

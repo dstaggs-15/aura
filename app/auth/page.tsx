@@ -25,7 +25,7 @@ export default function AuthPage() {
 
   const afterLogin=()=>{
     const post=new URLSearchParams(window.location.search).get('post')
-    window.location.href=post&&/^\d{1,16}$/.test(post)?'/?post='+post:'/'
+    window.location.href=post&&/^\d{1,16}$/.test(post)?'/?post='+post:new URLSearchParams(window.location.search).get('tab')==='wisps'?'/?tab=wisps':'/'
   }
 
   const handleSubmit = async () => {

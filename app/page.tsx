@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase'
 import { Profile, Post, Comment, LedgerEntry, Friendship, Announcement } from '@/lib/types'
 import { AURA_RANKS, getAuraRank, normalizeShowcasedBadges } from '@/lib/auraRanks'
 import AuraSquare from './AuraSquare'
+import AuraWisps, { StarredWisps, useWisps } from './AuraWisps'
 import { isOptimizedPostImage, preparePostPhoto, uploadPostPhoto, withAbortDeadline, withDeadline } from '@/lib/postPhotoUpload'
 
 const VOTE_OPTS = [-50, -25, -10, -5, -1, 1, 5, 10, 25, 50]
@@ -52,6 +53,20 @@ const S = {
   red: '#ef4444', redDim: '#3b1515', fire: '#f97316',
 }
 const APP_UPDATES = [
+  {
+    key: 'BIG_UPDATE230_WISPS',
+    title: 'BIG UPDATE 230 · Wisps',
+    heading: 'Wisps have arrived',
+    summary: 'Share six-second videos that vanish in 24 hours, or star two to keep.',
+    intro: 'Enter Wisps, right beside Feed, and share a fleeting glimpse of your day.',
+    features: [
+      ['✦', 'Release a Wisp', 'Post a video up to six seconds long. Longer clips are trimmed during preparation. Wisps live in their own tab, not in the normal Feed.'],
+      ['⏳', 'Vanish in 24 hours', 'Unstarred Wisps disappear after 24 hours. Their video files are automatically removed from storage.'],
+      ['★', 'Keep two forever', 'Star up to two of your own Wisps to keep them on your profile. You can remove a star or delete a Wisp at any time.'],
+      ['1', 'One active Wisp', 'You can keep one active unstarred Wisp at a time. Star or delete it to release another.'],
+      ['●', 'Unwatched Wisps', 'A dot beside Wisps signals new videos. Watch them through to the end to clear it.'],
+    ],
+  },
   {
     key: 'BIG_UPDATE229_1',
     title: 'BIG UPDATE 229.1',
@@ -283,7 +298,7 @@ const requestedPostId = (): number | null => {
   const id = value && /^\d{1,16}$/.test(value) ? Number(value) : 0
   return Number.isSafeInteger(id)&&id>0?id:null
 }
-const authPostPath = () => { const id=requestedPostId(); return id?'/auth?post='+id:'/auth' }
+const authPostPath = () => { const id=requestedPostId(); return id?'/auth?post='+id:new URLSearchParams(window.location.search).get('tab')==='wisps'?'/auth?tab=wisps':'/auth' }
 function PostShare({id,visibility}:{id:number;visibility:'public'|'friends'}){
   const [open,setOpen]=useState(false)
   const [url,setUrl]=useState('')
@@ -647,6 +662,7 @@ const TagPicker = ({ profiles, selected, onToggle }: { profiles: any[], selected
 
 export default function Home() {
   const [profile, setProfile] = useState<Profile | null>(null)
+  const wisps = useWisps(profile?.id)
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [posts, setPosts] = useState<Post[]>([])
   const [allTimePostRecord, setAllTimePostRecord] = useState<AllTimePostRecord | null>(null)
@@ -736,6 +752,7 @@ export default function Home() {
 
   useEffect(() => {
     setSharedPostId(requestedPostId())
+    if (new URLSearchParams(window.location.search).get('tab') === 'wisps') setTab('wisps')
     supabase.auth.getUser().then(({ data }) => {
       if (!data.user) { window.location.href = authPostPath(); return }
       loadAll(data.user.id)
@@ -1445,7 +1462,7 @@ export default function Home() {
 
   const otherProfiles = profiles.filter(p => p.id !== profile.id)
   const composerProfiles = postVisibility === 'friends' ? friendProfiles : otherProfiles
-  const TABS = ['feed', 'leaderboard', 'square', 'friends', 'announcements', 'profile']
+  const TABS = ['feed', 'wisps', 'leaderboard', 'square', 'friends', 'announcements', 'profile']
 
   return (
     <div style={{ minHeight: '100vh', width: '100%', maxWidth: '100vw', overflowX: 'hidden', background: S.bg, fontFamily: "'Outfit', sans-serif", color: S.text }}>
@@ -1458,8 +1475,8 @@ export default function Home() {
         ::-webkit-scrollbar-track { background: ${S.bg}; }
         ::-webkit-scrollbar-thumb { background: ${S.border2}; border-radius: 4px; }
         .photo-carousel::-webkit-scrollbar { display: none; }
-        .aura-main-nav { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); }
-        @media (max-width: 640px) { .aura-main-nav { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+        .aura-main-nav { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); }
+        @media (max-width: 640px) { .aura-main-nav { grid-template-columns:repeat(12,minmax(0,1fr)); } .aura-main-nav > button {grid-column:span 3;} .aura-main-nav > button:nth-child(n+5) {grid-column:span 4;} }
         textarea, input[type="text"], input[type="email"], input[type="password"] {
           direction: ltr !important; unicode-bidi: plaintext !important; text-align: left !important;
         }
@@ -1674,6 +1691,7 @@ export default function Home() {
                   <span key={b} style={{ fontSize: 11, padding: '3px 10px', borderRadius: 20, background: S.card2, border: `1px solid ${S.border2}`, color: S.text2 }}>{b}</span>
                 ))}
               </div>
+              <StarredWisps userId={modalProfile.id} me={profile.id} state={wisps} />
               <div style={{ fontSize: 11, color: S.text3, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 }}>Posts</div>
               {posts.filter(p => p.user_id === modalProfile.id).length === 0 && <p style={{ fontSize: 13, color: S.text3 }}>No posts yet.</p>}
               {posts.filter(p => p.user_id === modalProfile.id).map(p => (
@@ -1720,8 +1738,9 @@ export default function Home() {
 
       <div className="aura-main-nav" style={{ background: S.card, borderBottom: `1px solid ${S.border}` }}>
         {TABS.map(t => (
-          <button key={t} onClick={() => setTab(t)} style={{ position: 'relative', minWidth: 0, padding: '12px 5px', fontSize: 12, fontWeight: tab === t ? 700 : 500, color: tab === t ? S.text : S.text3, background: tab === t ? S.card2 : 'transparent', border: 'none', borderBottom: tab === t ? `2px solid ${S.blue}` : '2px solid transparent', cursor: 'pointer', whiteSpace: 'normal', lineHeight: 1.15 }}>
+          <button key={t} onClick={() => { setTab(t); if(t==='wisps') void wisps.refresh() }} style={{ position: 'relative', minWidth: 0, padding: '12px 5px', fontSize: 12, fontWeight: tab === t ? 700 : 500, color: tab === t ? S.text : S.text3, background: tab === t ? S.card2 : 'transparent', border: 'none', borderBottom: tab === t ? `2px solid ${S.blue}` : '2px solid transparent', cursor: 'pointer', whiteSpace: 'normal', lineHeight: 1.15 }}>
             {t === 'square' ? 'Aura Square' : t === 'announcements' ? 'Announcements' : t.charAt(0).toUpperCase() + t.slice(1)}
+            {t === 'wisps' && wisps.unread > 0 && <span aria-label={`${wisps.unread} unwatched Wisps`} style={{ position: 'absolute', top: 6, right: 7, width: 10, height: 10, borderRadius: '50%', background: S.red, border: `1px solid ${S.card}`, boxShadow: '0 0 6px #ef444488' }} />}
             {t === 'square' && (unreadLetters + unreadGameNotifications) > 0 && <span style={{ position: 'absolute', top: 6, right: 7, minWidth: 17, height: 17, padding: '0 4px', borderRadius: 99, background: S.red, color: '#fff', border: `2px solid ${S.card}`, fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{unreadLetters + unreadGameNotifications}</span>}
             {t === 'announcements' && APP_UPDATES.some(update => updateReads[update.key] === false) && <span aria-label="Unread update" style={{ position: 'absolute', top: 7, right: 8, width: 10, height: 10, borderRadius: '50%', background: S.red, border: `2px solid ${S.card}`, boxShadow: '0 0 0 1px rgba(239,68,68,.25)' }} />}
           </button>
@@ -1730,6 +1749,7 @@ export default function Home() {
 
       <div style={{ maxWidth: tab === 'square' ? 820 : 600, margin: '0 auto', padding: 14 }}>
 
+        {tab === 'wisps' && <AuraWisps profile={profile} profiles={profiles} state={wisps} onProfile={setModalProfile} />}
         {tab==='feed'&&sharedPostId!==null&&<>
           <Card style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:12,marginBottom:10}}>
             <div><div style={{fontWeight:800}}>Shared Aura post</div><div style={{fontSize:11,color:S.text3}}>Members only · original visibility rules apply</div></div>
@@ -2172,6 +2192,7 @@ export default function Home() {
                   </div>
                 </div>
               )}
+              <StarredWisps userId={profile.id} me={profile.id} state={wisps} />
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button onClick={enablePushNotifications} disabled={pushBusy || pushEnabled} style={{ padding: '8px 18px', borderRadius: 10, fontSize: 13, fontWeight: 600, border: `1px solid ${pushEnabled ? S.blue : S.border2}`, background: pushEnabled ? S.blueDim : 'transparent', color: pushEnabled ? S.blue : S.text2, cursor: pushBusy || pushEnabled ? 'default' : 'pointer' }}>
                   {pushEnabled ? '🔔 Notifications enabled' : pushBusy ? 'Enabling...' : '🔔 Enable post notifications'}
