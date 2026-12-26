@@ -5,7 +5,7 @@ export const WISP_MAX_BYTES = 1572864
 export const WISP_MAX_SECONDS = 6
 
 export type Wisp = {
-  id: string; user_id: string; storage_path: string; duration_ms: number; file_bytes: number
+  id: string; user_id: string; storage_path: string; duration_ms: number; file_bytes: number; aura: number
   content_type: string; created_at: string; expires_at: string; starred_at: string | null
 }
 export const isActiveWisp = (w: Wisp, now = Date.now()) => new Date(w.expires_at).getTime() > now

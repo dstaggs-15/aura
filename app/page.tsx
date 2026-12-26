@@ -64,6 +64,7 @@ const APP_UPDATES = [
       ['⏳', 'Vanish in 24 hours', 'Unstarred Wisps disappear after 24 hours. Their video files are automatically removed from storage.'],
       ['★', 'Keep two forever', 'Star up to two of your own Wisps to keep them on your profile. You can remove a star or delete a Wisp at any time.'],
       ['1', 'One active Wisp', 'You can keep one active unstarred Wisp at a time. Star or delete it to release another.'],
+      ['🗳️', 'Vote Aura on Wisps', 'Vote on videos just like normal posts with the same Aura costs, taxes, and anti-glaze rules. Aura you earn stays with you after a Wisp vanishes.'],
       ['●', 'Unwatched Wisps', 'A dot beside Wisps signals new videos. Watch them through to the end to clear it.'],
     ],
   },
@@ -662,7 +663,7 @@ const TagPicker = ({ profiles, selected, onToggle }: { profiles: any[], selected
 
 export default function Home() {
   const [profile, setProfile] = useState<Profile | null>(null)
-  const wisps = useWisps(profile?.id)
+  const wisps = useWisps(profile?.id, () => profile ? loadAll(profile.id) : Promise.resolve())
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [posts, setPosts] = useState<Post[]>([])
   const [allTimePostRecord, setAllTimePostRecord] = useState<AllTimePostRecord | null>(null)
@@ -1691,7 +1692,7 @@ export default function Home() {
                   <span key={b} style={{ fontSize: 11, padding: '3px 10px', borderRadius: 20, background: S.card2, border: `1px solid ${S.border2}`, color: S.text2 }}>{b}</span>
                 ))}
               </div>
-              <StarredWisps userId={modalProfile.id} me={profile.id} state={wisps} />
+              <StarredWisps userId={modalProfile.id} me={profile.id} state={wisps} profiles={profiles} />
               <div style={{ fontSize: 11, color: S.text3, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10 }}>Posts</div>
               {posts.filter(p => p.user_id === modalProfile.id).length === 0 && <p style={{ fontSize: 13, color: S.text3 }}>No posts yet.</p>}
               {posts.filter(p => p.user_id === modalProfile.id).map(p => (
@@ -2192,7 +2193,7 @@ export default function Home() {
                   </div>
                 </div>
               )}
-              <StarredWisps userId={profile.id} me={profile.id} state={wisps} />
+              <StarredWisps userId={profile.id} me={profile.id} state={wisps} profiles={profiles} />
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button onClick={enablePushNotifications} disabled={pushBusy || pushEnabled} style={{ padding: '8px 18px', borderRadius: 10, fontSize: 13, fontWeight: 600, border: `1px solid ${pushEnabled ? S.blue : S.border2}`, background: pushEnabled ? S.blueDim : 'transparent', color: pushEnabled ? S.blue : S.text2, cursor: pushBusy || pushEnabled ? 'default' : 'pointer' }}>
                   {pushEnabled ? '🔔 Notifications enabled' : pushBusy ? 'Enabling...' : '🔔 Enable post notifications'}

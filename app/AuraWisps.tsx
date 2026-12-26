@@ -11,7 +11,11 @@ const border = '#59482f'
 const button = { background: '#241e18', border: `1px solid ${border}`, borderRadius: 10, color: gold, padding: '10px 13px', fontWeight: 700, cursor: 'pointer', fontSize: 13 } as const
 const panel = { background: '#171513', border: `1px solid ${border}`, borderRadius: 15, padding: 14 } as const
 
-export function useWisps(userId?: string) {
+type WispVote = { wisp_id: string; voter_id: string; value: number; created_at: string }
+export function useWisps(userId?: string, onEconomyChange?: () => Promise<void>) {
+  const economyChange = useRef(onEconomyChange)
+  economyChange.current = onEconomyChange
+  const [myVotes, setMyVotes] = useState<Record<string, WispVote>>({})
   const [rows, setRows] = useState<Wisp[]>([])
   const [watched, setWatched] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
@@ -21,13 +25,15 @@ export function useWisps(userId?: string) {
   const refresh = useCallback(async () => {
     if (!userId) return
     try {
-      const [videos, views] = await Promise.all([
-        withAbortDeadline(signal => supabase.from('wisps').select('id,user_id,storage_path,duration_ms,file_bytes,content_type,created_at,expires_at,starred_at').order('created_at', { ascending: false }).abortSignal(signal), 10000),
+      const [videos, views, votes] = await Promise.all([
+        withAbortDeadline(signal => supabase.from('wisps').select('id,user_id,storage_path,duration_ms,file_bytes,content_type,created_at,expires_at,starred_at,aura').order('created_at', { ascending: false }).abortSignal(signal), 10000),
         withAbortDeadline(signal => supabase.from('wisp_views').select('wisp_id').eq('viewer_id', userId).abortSignal(signal), 10000),
+        withAbortDeadline(signal => supabase.from('wisp_votes').select('wisp_id,voter_id,value,created_at').eq('voter_id', userId).abortSignal(signal), 10000),
       ])
       if (current.current !== userId) return
-      if (videos.error || views.error) throw new Error('Could not load Wisps. Try refreshing.')
+      if (videos.error || views.error || votes.error) throw new Error('Could not load Wisps. Try refreshing.')
       setRows((videos.data || []) as Wisp[])
+      setMyVotes(Object.fromEntries((votes.data || []).map(v => [v.wisp_id, v as WispVote])))
       setWatched(previous => new Set([...previous, ...(views.data || []).map(v => v.wisp_id)]))
       setError('')
     } catch (err) {
@@ -35,7 +41,7 @@ export function useWisps(userId?: string) {
     } finally { if (current.current === userId) setLoading(false) }
   }, [userId])
   useEffect(() => {
-    setRows([]); setWatched(new Set()); setLoading(true)
+    setRows([]); setWatched(new Set()); setMyVotes({}); setLoading(true)
     if (!userId) return
     void refresh()
     const renew = () => { if (!document.hidden) void refresh() }
@@ -52,7 +58,27 @@ export function useWisps(userId?: string) {
     if (error) throw new Error('Could not mark Wisp watched. Replay it to try again.')
     if (current.current === userId) setWatched(before => new Set([...before, wisp.id]))
   }, [userId])
-  return { rows, watched, loading, error, refresh, markViewed,
+  const castVote = useCallback(async (wispId: string, value: number) => {
+    if (!userId) throw new Error('Sign in to vote.')
+    try {
+      const { data, error } = await withAbortDeadline(signal => supabase.rpc('cast_wisp_vote', { p_wisp_id: wispId, p_value: value }).abortSignal(signal), 12000)
+      if (error) throw new Error(error.message)
+      if (data?.reason === 'anti_glaze') throw new Error('Anti-glaze penalty: −50 Aura. Large votes are limited across posts, profiles and Wisps.')
+      if (!data?.ok) throw new Error('Could not confirm this vote. Refresh and try again.')
+      if (current.current === userId) {
+        setRows(previous => previous.map(w => w.id === wispId ? { ...w, aura: Number(data.wisp_aura) } : w))
+        setMyVotes(previous => ({ ...previous, [wispId]: {
+          wisp_id: wispId, voter_id: userId, value: Number(data.value), created_at: data.created_at,
+        } }))
+      }
+      return data
+    } finally {
+      // Refresh after an ambiguous response or penalty as well as success.
+      void refresh()
+      void economyChange.current?.().catch(() => {})
+    }
+  }, [userId, refresh])
+  return { rows, watched, loading, error, refresh, markViewed, myVotes, castVote,
     unread: rows.filter(w => isActiveWisp(w) && w.user_id !== userId && !watched.has(w.id)).length }
 }
 export type WispState = ReturnType<typeof useWisps>
@@ -86,7 +112,83 @@ function WispPlayer({ wisp, seen, onWatch }: { wisp: Wisp; seen: boolean; onWatc
   </div>
 }
 
-function WispCard({ wisp, profile, me, state, onProfile, compact = false }: { wisp: Wisp; profile?: Profile; me: string; state: WispState; onProfile?: (p: Profile) => void; compact?: boolean }) {
+function WispVotePanel({ wisp, me, state, profiles, compact }: {
+  wisp: Wisp; me: string; state: WispState; profiles: Profile[]; compact: boolean
+}) {
+  const myVote = state.myVotes[wisp.id]
+  const own = wisp.user_id === me
+  const locked = !!myVote && Date.now() - new Date(myVote.created_at).getTime() >= 86400000
+  const score = Number(wisp.aura || 0)
+  const [expanded, setExpanded] = useState(!compact)
+  const [custom, setCustom] = useState('')
+  const [pending, setPending] = useState(false)
+  const inFlight = useRef(false)
+  const [feedback, setFeedback] = useState('')
+  const [voteError, setVoteError] = useState(false)
+  const [showVoters, setShowVoters] = useState(false)
+  const [voters, setVoters] = useState<WispVote[]>([])
+  const [voterLoading, setVoterLoading] = useState(false)
+  const getVoters = async () => {
+    setVoterLoading(true)
+    try {
+      const { data, error } = await withAbortDeadline(signal => supabase.from('wisp_votes').select('wisp_id,voter_id,value,created_at').eq('wisp_id', wisp.id).order('value', { ascending: false }).abortSignal(signal), 10000)
+      if (error) throw new Error('Could not load votes.')
+      setVoters((data || []) as WispVote[])
+    } catch (err) { setFeedback(err instanceof Error ? err.message : 'Could not load votes.'); setVoteError(true) }
+    finally { setVoterLoading(false) }
+  }
+  const send = async (value: number) => {
+    if (own || locked || inFlight.current || value === myVote?.value) return
+    if (!Number.isInteger(value) || value === 0 || value < -100 || value > 100) {
+      setFeedback('Enter a whole-number vote from −100 to +100, excluding zero.'); setVoteError(true); return
+    }
+    inFlight.current = true; setPending(true); setFeedback(''); setVoteError(false)
+    try {
+      await state.castVote(wisp.id, value)
+      setFeedback(`${value > 0 ? '+' : ''}${value} Aura vote sent`)
+      setCustom('')
+      if (showVoters) await getVoters()
+    } catch (err) { setFeedback(err instanceof Error ? err.message : 'Could not vote.'); setVoteError(true) }
+    finally { inFlight.current = false; setPending(false) }
+  }
+  const presets = [-50,-25,-10,-5,-1,1,5,10,25,50]
+  return <div style={{ marginTop: 11, paddingTop: 10, borderTop: `1px solid ${border}` }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+      <strong style={{ color: score < 0 ? '#f87171' : score > 0 ? '#60a5fa' : gold, fontSize: 16, fontVariantNumeric: 'tabular-nums' }}>
+        {score > 0 ? '+' : ''}{score.toLocaleString()} Aura
+      </strong>
+      <button onClick={() => { setShowVoters(v => !v); if (!showVoters) void getVoters() }} style={{ ...button, padding: '5px 8px', fontSize: 11 }}>{showVoters ? 'Hide votes' : 'Votes'}</button>
+      {!own && compact && <button onClick={() => setExpanded(v => !v)} style={{ ...button, padding: '6px 9px', fontSize: 11 }}>{expanded ? 'Close voting' : 'Vote'}</button>}
+    </div>
+    {!own && myVote && <div style={{ fontSize: 11, color: muted, marginTop: 6 }}>Your vote: <strong style={{ color: myVote.value > 0 ? '#60a5fa' : '#f87171' }}>{myVote.value > 0 ? '+' : ''}{myVote.value}</strong>{locked ? ' · Permanent' : ''}</div>}
+    {!own && !locked && expanded && <div style={{ marginTop: 9 }}>
+      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+        {presets.map(value => <button key={value} disabled={pending || value === myVote?.value} aria-pressed={value === myVote?.value} onClick={() => send(value)} style={{
+          ...button, flex: '1 1 37px', padding: '8px 5px', fontSize: 12, minHeight: 35,
+          color: value > 0 ? '#60a5fa' : '#f87171',
+          background: value === myVote?.value ? (value > 0 ? '#20374f' : '#452320') : '#201c18',
+          borderColor: value === myVote?.value ? (value > 0 ? '#60a5fa' : '#f87171') : border,
+          opacity: pending ? .55 : 1,
+        }}>{value > 0 ? '+' : ''}{value}</button>)}
+      </div>
+      <form onSubmit={event => { event.preventDefault(); void send(Number(custom)) }} style={{ display: 'flex', gap: 6, marginTop: 7 }}>
+        <input type="number" min={-100} max={100} step={1} inputMode="numeric" value={custom} onChange={e => setCustom(e.target.value)} placeholder="Custom ±100" aria-label="Custom Aura vote" disabled={pending}
+          style={{ flex: 1, minWidth: 0, background: '#100e0d', color: '#f5e6d4', border: `1px solid ${border}`, borderRadius: 8, padding: 8, fontSize: 14 }} />
+        <button type="submit" disabled={pending || !custom.trim()} style={{ ...button, padding: '7px 10px', opacity: pending || !custom.trim() ? .6 : 1 }}>{pending ? '…' : 'Vote'}</button>
+      </form>
+      <p style={{ color: muted, fontSize: 10, marginTop: 5 }}>Same Aura rules as Feed · votes over +5 have a cost.</p>
+    </div>}
+    {feedback && <p role={voteError ? 'alert' : 'status'} style={{ color: voteError ? '#fca5a5' : '#a7f3d0', fontSize: 12, marginTop: 7 }}>{feedback}</p>}
+    {showVoters && <div style={{ marginTop: 9, display: 'grid', gap: 5 }}>
+      {voterLoading ? <span style={{ color: muted, fontSize: 11 }}>Loading votes…</span> : !voters.length ? <span style={{ color: muted, fontSize: 11 }}>No votes yet.</span> : voters.map(v => <div key={v.voter_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+        <span style={{ color: '#f5e6d4', overflowWrap: 'anywhere' }}>@{profiles.find(p => p.id === v.voter_id)?.username || 'Aura member'}</span>
+        <strong style={{ color: v.value > 0 ? '#60a5fa' : '#f87171' }}>{v.value > 0 ? '+' : ''}{v.value}</strong>
+      </div>)}
+    </div>}
+  </div>
+}
+
+function WispCard({ wisp, profile, me, state, onProfile, profiles, compact = false }: { wisp: Wisp; profile?: Profile; me: string; state: WispState; onProfile?: (p: Profile) => void; profiles: Profile[]; compact?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const own = wisp.user_id === me
@@ -112,6 +214,7 @@ function WispCard({ wisp, profile, me, state, onProfile, compact = false }: { wi
       <span style={{ color: muted, fontSize: 11, marginLeft: compact ? 'auto' : 0 }}>{Math.ceil(wisp.duration_ms / 1000)}s</span>
     </div>
     <WispPlayer wisp={wisp} seen={seen} onWatch={state.markViewed} />
+    <WispVotePanel wisp={wisp} me={me} state={state} profiles={profiles} compact={compact} />
     {own && <div style={{ display: 'flex', gap: 8, marginTop: 9, flexWrap: 'wrap' }}>
       <button disabled={busy} onClick={() => act(wisp.starred_at ? 'unstar' : 'star')} style={{ ...button, flex: 1, padding: '7px 9px', opacity: busy ? .5 : 1 }}>{wisp.starred_at ? '★ Remove star' : '☆ Star'}</button>
       <button disabled={busy} onClick={() => act('delete')} style={{ ...button, color: '#efaaa0', padding: '7px 9px', opacity: busy ? .5 : 1 }}>Delete</button>
@@ -120,13 +223,13 @@ function WispCard({ wisp, profile, me, state, onProfile, compact = false }: { wi
   </article>
 }
 
-export function StarredWisps({ userId, me, state }: { userId: string; me: string; state: WispState }) {
+export function StarredWisps({ userId, me, state, profiles }: { userId: string; me: string; state: WispState; profiles: Profile[] }) {
   const stars = state.rows.filter(w => w.user_id === userId && w.starred_at)
   if (!stars.length && userId !== me) return null
   return <section style={{ margin: '14px 0 18px', minWidth: 0 }}>
     <div style={{ color: gold, fontSize: 14, fontWeight: 800, marginBottom: 9 }}>★ Starred Wisps <span style={{ color: muted, fontWeight: 400, fontSize: 11 }}>{stars.length}/2</span></div>
     {stars.length ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,140px),1fr))', gap: 8 }}>
-      {stars.map(wisp => <WispCard key={wisp.id} wisp={wisp} me={me} state={state} compact />)}
+      {stars.map(wisp => <WispCard key={wisp.id} wisp={wisp} me={me} state={state} profiles={profiles} compact />)}
     </div> : <div style={{ color: muted, fontSize: 12 }}>Star up to two of your Wisps to keep them here.</div>}
   </section>
 }
@@ -217,6 +320,6 @@ export default function AuraWisps({ profile, profiles, state, onProfile }: { pro
     </div>
     {state.error && <div role="alert" style={{ color: '#fca5a5', fontSize: 13 }}>{state.error}</div>}
     {!active.length && <div style={{ ...panel, color: muted, textAlign: 'center', padding: 26, fontSize: 13 }}>{state.loading ? 'Looking for Wisps…' : 'The realm is quiet. Be the first to release a Wisp.'}</div>}
-    {active.map(wisp => <WispCard key={wisp.id} wisp={wisp} profile={profiles.find(p => p.id === wisp.user_id) || (wisp.user_id === profile.id ? profile : undefined)} me={profile.id} state={state} onProfile={onProfile} />)}
+    {active.map(wisp => <WispCard key={wisp.id} wisp={wisp} profile={profiles.find(p => p.id === wisp.user_id) || (wisp.user_id === profile.id ? profile : undefined)} me={profile.id} state={state} profiles={profiles} onProfile={onProfile} />)}
   </div>
 }
